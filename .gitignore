@@ -12,3 +12,6 @@ __pycache__/
 .pytest_cache/
 dist/
 build/
+
+# Eval run logs (summaries and records are committed)
+eval/results/*.log

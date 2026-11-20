@@ -76,6 +76,17 @@ Relate compatibility, checked by running all 2,286 CypherBench gold queries for 
 - **All 2,286 execute.**
 - **2,277 match the gold answer exactly.** The other 9 are ties in `ORDER BY … LIMIT 1`.
 
+## Evaluating
+
+`scripts/eval_cypherbench.py` runs the packaged pipeline over [CypherBench](https://github.com/megagonlabs/cypherbench) questions, with arms that switch individual stages off. The benchmark data isn't shipped here: download the questions (`test.json`) and build one Relate graph per domain (`<domain>.rl`).
+
+```bash
+python scripts/eval_cypherbench.py --questions test.json --graphs graphs/ \
+    --base-url http://localhost:8080/v1 --model qwen --arms baseline,full,no_hints,no_link,no_checks,no_post
+```
+
+Runs are resumable (one JSON line per question and arm in `eval/results/<tag>.jsonl`), and the summary reports execution accuracy, a lenient variant, a per-domain breakdown, and an exact McNemar test of each arm against the baseline.
+
 ## Stack
 
 - **Database:** Relate 1.1.x (`relate-db` for Python, `@relate/relate-wasm` for the browser), Cypher 25

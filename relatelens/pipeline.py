@@ -68,11 +68,18 @@ class RelateLens:
     """
 
     def __init__(self, db_path: str | Path, llm: LLM | None = None, *, context: GraphContext | None = None,
-                 hints: bool = True, max_repairs: int = 2, run_timeout: float = 20.0) -> None:
+                 hints: bool = True, linking: bool = True, checks: bool = True, postcheck: bool = True,
+                 max_repairs: int = 2, run_timeout: float = 20.0) -> None:
+        """Stages can be switched off for ablations: `hints` (example edges + duplicate-name notes), `linking`
+        (entity / categorical-value linking), `checks` (static + EXPLAIN checks before running), `postcheck`
+        (result-aware name-grouping check). `max_repairs=0` disables the repair loop entirely."""
         self.db_path = str(db_path)
         self.llm = llm or OpenAICompatLLM()
         self.ctx = context or GraphContext.from_db(self.db_path)
         self.hints = hints
+        self.linking = linking
+        self.checks = checks
+        self.postcheck = postcheck
         self.max_repairs = max_repairs
         self.runner = Runner(self.db_path, run_timeout=run_timeout)
 
@@ -87,7 +94,8 @@ class RelateLens:
 
     # ------------------------------------------------------------------
     def prompt(self, question: str, links: Links | None = None) -> str:
-        links = links or link(question, self.ctx)
+        if links is None:
+            links = link(question, self.ctx) if self.linking else Links([], [])
         grounding = "\n".join(x for x in (self.ctx.hints_text() if self.hints else "", links.prompt_text()) if x)
         return PROMPT.format(schema=self.ctx.schema_text(), grounding=f"\n{grounding}\n" if grounding else "",
                              question=question)
@@ -98,7 +106,7 @@ class RelateLens:
         return list(dict.fromkeys(issues))
 
     def ask(self, question: str) -> Answer:
-        links = link(question, self.ctx)
+        links = link(question, self.ctx) if self.linking else Links([], [])
         base = self.prompt(question, links)
         usage: dict[str, int] = {}
         calls = 0
@@ -117,13 +125,13 @@ class RelateLens:
         attempts: list[Attempt] = []
         result: dict[str, Any] | None = None
         for rnd in range(self.max_repairs + 1):
-            issues = self.check(cypher)
+            issues = self.check(cypher) if self.checks else []
             result = None
             if not issues:
                 result = self.runner.run(cypher)
                 if not result["ok"]:
                     issues = [f"Execution failed: {result['error']}"]
-                else:
+                elif self.postcheck:
                     issues = checks.name_grouping_issues(cypher, result["rows"], self.ctx)
             attempts.append(Attempt(cypher, issues))
             if not issues or rnd == self.max_repairs:
