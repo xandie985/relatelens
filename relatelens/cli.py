@@ -86,8 +86,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if ans.status == "empty":
         print("(no rows)")
+    elif ans.row_details:
+        cols = ans.columns + ["about"]
+        rows = [r + ["; ".join(str(v) for v in d.values())] for r, d in zip(ans.rows, ans.row_details)]
+        print(_table(cols, rows, args.rows))
     else:
         print(_table(ans.columns, ans.rows, args.rows))
+    for n in ans.notes:
+        print(f"Note: {n}")
     print(f"\n{len(ans.rows)} rows · {ans.llm_calls} LLM call(s) · {ans.llm_seconds}s")
     return 0
 

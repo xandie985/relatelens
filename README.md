@@ -59,7 +59,7 @@ RelateLens catches these by grounding every query in the actual graph, not just 
    - Relate's `EXPLAIN` adds errors and notifications such as `01N50`–`01N52` (unknown names) and `03N90` (cross product).
 5. **Run and check the result.** If the query groups or de-duplicates by `name` on a label where names repeat, *and* the result really contains a shared name, the merge is reported. Checking the actual result avoids false alarms: on the Qwen run, a static-only version flagged 20 correct answers, while this version flags 3.
 6. **Repair.** Problems go back to the model as concrete feedback, for up to two rounds.
-7. **Answer and explain.** The query is executed and the answer comes back with the query and the evidence. Planned: a Personalized-PageRank → prize-collecting Steiner tree subgraph for the "show me why" view.
+7. **Answer and explain.** The answer comes back with the query and the evidence. When a returned name belongs to several different nodes (the graph has 21 different "Splinter" characters), each row says which one it is, using the node's `description`. The original rows must be reproduced exactly; otherwise a note says how many nodes share the name. Planned: a Personalized-PageRank → prize-collecting Steiner tree subgraph for the "show me why" view.
 
 Everything runs locally: Relate is embedded and the LLM can be a local model (tested with Qwen3.8-27B on llama.cpp).
 
@@ -100,7 +100,7 @@ Runs are resumable (one JSON line per question and arm in `eval/results/<tag>.js
 - [x] Package the pipeline (introspect → link → ground → check → run → repair) as a library and CLI
 - [x] Data-aware check for name-vs-node grouping
 - [ ] MCP server
-- [ ] Disambiguate repeated names in answers (e.g. four different "Splinter" nodes → show their universe)
+- [x] Disambiguate repeated names in answers (four "Splinter" rows → which Splinter each one is, from the node's `description`)
 - [ ] Deterministic check for same-label direction
 - [ ] Evidence view (PPR → PCST subgraph)
 - [ ] Browser demo on `@relate/relate-wasm`

@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import checks
+from . import checks, disambiguate
 from .context import GraphContext
 from .linking import Links, link
 from .llm import LLM, Completion, OpenAICompatLLM, extract_cypher
@@ -48,6 +48,9 @@ class Answer:
     entities: list[tuple[str, str]] = field(default_factory=list)
     attempts: list[Attempt] = field(default_factory=list)
     unresolved_issues: list[str] = field(default_factory=list)
+    # for rows whose names are shared by several nodes: per row, {column index: description of that node}
+    row_details: list[dict[int, str]] | None = None
+    notes: list[str] = field(default_factory=list)
     llm_calls: int = 0
     usage: dict[str, int] = field(default_factory=dict)
     llm_seconds: float = 0.0
@@ -141,6 +144,7 @@ class RelateLens:
             result = self.runner.run(cypher)
 
         unresolved = attempts[-1].issues if attempts[-1].cypher == cypher else []
+        row_details, notes = (self._disambiguate(cypher, result) if result["ok"] and result["rows"] else (None, []))
         if result["ok"]:
             status = "ok" if result["rows"] else "empty"
         else:
@@ -148,4 +152,25 @@ class RelateLens:
         return Answer(question=question, cypher=cypher, status=status, columns=result.get("columns", []),
                       rows=result.get("rows", []), error=result.get("error"), entities=links.entities,
                       attempts=attempts, unresolved_issues=unresolved, llm_calls=calls, usage=usage,
-                      llm_seconds=round(seconds, 2))
+                      llm_seconds=round(seconds, 2), row_details=row_details, notes=notes)
+
+    def _disambiguate(self, cypher: str, result: dict[str, Any]) -> tuple[list[dict[int, str]] | None, list[str]]:
+        shared = disambiguate.shared_names_in(result["rows"], self.ctx)
+        if not shared:
+            return None, []
+        var_label, _ = checks.bindings(cypher, self.ctx)
+        aug = disambiguate.augment(cypher, self.ctx, var_label)
+        if aug:
+            q2, added = aug
+            r2 = self.runner.run(q2)
+            if r2["ok"] and len(r2["rows"]) == len(result["rows"]):
+                # drop the added columns and make sure the original answer is reproduced exactly
+                about_pos = [i + k + 1 for k, (i, _lab) in enumerate(added)]
+                base_rows = [[c for j, c in enumerate(r) if j not in about_pos] for r in r2["rows"]]
+                if base_rows == result["rows"]:
+                    details = [{i: r[p] for (i, lab), p in zip(added, about_pos)
+                                if r[p] is not None and r[i] in shared.get(lab, ())} for r in r2["rows"]]
+                    return details, []
+        notes = [f"{name!r} refers to {self.ctx.names_by_label[lab].count(name)} different :{lab} nodes."
+                 for lab, names in shared.items() for name in names[:5]]
+        return None, notes
