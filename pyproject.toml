@@ -11,7 +11,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+mcp = ["mcp>=2.3"]
+dev = ["pytest>=8", "mcp>=2.3"]
 
 [project.scripts]
 relatelens = "relatelens.cli:main"

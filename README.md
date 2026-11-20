@@ -33,6 +33,21 @@ with RelateLens("my_graph.rl", OpenAICompatLLM(base_url="http://localhost:8080/v
     print(ans.cypher, ans.rows, ans.attempts)   # attempts = each query tried and the issues found
 ```
 
+As an MCP server for coding agents and other MCP clients (`uv pip install -e ".[mcp]"`):
+
+```json
+{"mcpServers": {"relatelens": {"command": "relatelens", "args": ["mcp", "/path/to/my_graph.rl"]}}}
+```
+
+| Tool | What it does |
+|---|---|
+| `schema` | Schema plus grounding hints (example edges, non-unique names) |
+| `check` | Pre-execution issues for a Cypher query, e.g. `No :Player node is named 'Micheal Jordan'. Closest existing names: ['Michael Jordan', …]` |
+| `run` | Check, then execute if clean (or always, with `force`); also reports result-level problems |
+| `ask` | Plain-English question → checked, repaired Cypher and its rows |
+
+All tools are read-only.
+
 Run the tests (offline, on a small built-in graph): `pytest`.
 
 ## Why
@@ -99,7 +114,7 @@ Runs are resumable (one JSON line per question and arm in `eval/results/<tag>.js
 - [x] Feasibility tests: loading, gold-query compatibility, EXPLAIN diagnostics, browser (WASM) load and vector search, paired LLM test
 - [x] Package the pipeline (introspect → link → ground → check → run → repair) as a library and CLI
 - [x] Data-aware check for name-vs-node grouping
-- [ ] MCP server
+- [x] MCP server (`schema`, `check`, `run`, `ask`)
 - [x] Disambiguate repeated names in answers (four "Splinter" rows → which Splinter each one is, from the node's `description`)
 - [x] Data-aware check for same-label direction (on empty results)
 - [ ] Evidence view (PPR → PCST subgraph)

@@ -3,6 +3,7 @@
   relatelens schema  GRAPH.rl                 show the introspected schema and grounding hints
   relatelens check   GRAPH.rl "MATCH ..."     run the pre-execution checks on a query (no LLM)
   relatelens ask     GRAPH.rl "question"      answer a question (needs an OpenAI-compatible LLM endpoint)
+  relatelens mcp     GRAPH.rl                 serve the tools over MCP (stdio); needs `pip install relatelens[mcp]`
 """
 from __future__ import annotations
 
@@ -48,7 +49,18 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--json", action="store_true", help="print the full answer as JSON")
     a.add_argument("--rows", type=int, default=20, help="rows to print")
 
+    m = sub.add_parser("mcp", help="serve schema/check/run/ask as MCP tools over stdio")
+    m.add_argument("db")
+    m.add_argument("--base-url", help="OpenAI-compatible endpoint for `ask` (default: $RELATELENS_BASE_URL)")
+    m.add_argument("--model", help="model name (default: $RELATELENS_MODEL)")
+
     args = ap.parse_args(argv)
+
+    if args.cmd == "mcp":
+        from .mcp_server import serve
+
+        serve(args.db, OpenAICompatLLM(base_url=args.base_url, model=args.model))
+        return 0
 
     if args.cmd == "schema":
         ctx = GraphContext.from_db(args.db)
