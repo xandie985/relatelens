@@ -217,3 +217,51 @@ def explain_issues(explain_result: dict) -> list[str]:
 def static_issues(q: str, ctx: GraphContext) -> list[str]:
     issues = schema_issues(q, ctx) + value_issues(q, ctx) + cross_match_issues(q)
     return list(dict.fromkeys(issues))
+
+
+def _mask_literals(q: str) -> str:
+    return _STR.sub(lambda m: m.group(0)[0] + "_" * (len(m.group(0)) - 2) + m.group(0)[-1], q)
+
+
+def flipped_variants(q: str, ctx: GraphContext, limit: int = 4) -> list[tuple[str, str, str]]:
+    """For each directed same-label relationship in the query (e.g. (:Character)-[:killedBy]->(:Character)),
+    the query with only that arrow reversed. Returns [(rel type, label, flipped query)]."""
+    masked = _mask_literals(q)
+    var_label, _ = bindings(q, ctx)
+    out = []
+    for m in _REL_PATTERN.finditer(masked):
+        lv, ll, back, rt, fwd, rv, rl = m.groups()
+        ll = ll or var_label.get(lv or "")
+        rl = rl or var_label.get(rv or "")
+        if not rt or "|" in rt or bool(back) == bool(fwd) or not ll or ll != rl or rt not in ctx.rel_pairs:
+            continue
+        if (ll, ll) not in ctx.rel_pairs[rt]:
+            continue
+        seg = masked[m.start():m.end()]
+        a = re.search(r"(<)?-\s*\[[^\]]*\]\s*-(>)?\s*$", seg)
+        if not a:
+            continue
+        s0, e0 = m.start() + a.start(), m.start() + a.end()
+        arrow = q[s0:e0]
+        inner = re.search(r"\[[^\]]*\]", arrow).group(0)
+        new = f"-{inner}->" if back else f"<-{inner}-"
+        out.append((rt, ll, q[:s0] + new + " " + q[e0:]))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def direction_issues(q: str, rows: list[list], ctx: GraphContext, run) -> list[str]:
+    """Post-execution, empty results only: if reversing one same-label relationship makes the query return rows,
+    the direction is probably wrong. `run(cypher) -> {"ok", "rows"}` executes a query."""
+    if rows:
+        return []
+    issues = []
+    for rt, lab, q2 in flipped_variants(q, ctx):
+        r = run(q2)
+        if r.get("ok") and r.get("rows"):
+            ex = next((f" For example, ({a})-[:{rt}]->({b}) means: {a} {rt} {b}." for sl, a, ol, b in
+                       ctx.edge_examples.get(rt, []) if sl == ol == lab), "")
+            issues.append(f"The query returns no rows, but with :{rt} reversed it returns {len(r['rows'])}. "
+                          f"(:{lab})-[:{rt}]->(:{lab}) reads 'subject {rt} object'; check which side is which.{ex}")
+    return issues

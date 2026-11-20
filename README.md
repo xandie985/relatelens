@@ -57,7 +57,7 @@ RelateLens catches these by grounding every query in the actual graph, not just 
 4. **Check before running.**
    - A static checker looks for unknown labels, relationship types and properties; reversed directions; names that don't exist (and suggests the closest real ones); and disconnected `MATCH` clauses.
    - Relate's `EXPLAIN` adds errors and notifications such as `01N50`–`01N52` (unknown names) and `03N90` (cross product).
-5. **Run and check the result.** If the query groups or de-duplicates by `name` on a label where names repeat, *and* the result really contains a shared name, the merge is reported. Checking the actual result avoids false alarms: on the Qwen run, a static-only version flagged 20 correct answers, while this version flags 3.
+5. **Run and check the result.** If the result is empty and reversing a same-label relationship (e.g. `(:Character)-[:killedBy]->(:Character)`, where the schema can't tell you which side is which) makes the query return rows, the direction is reported. On the Qwen 100-question run this flagged 3 wrong baseline answers and 1 wrong K4b answer, with no correct answers and none of the 844 gold queries flagged. Wrong directions that still return rows are left to the example-edge hints. Also, if the query groups or de-duplicates by `name` on a label where names repeat, *and* the result really contains a shared name, the merge is reported. Checking the actual result avoids false alarms: on the Qwen run, a static-only version flagged 20 correct answers, while this version flags 3.
 6. **Repair.** Problems go back to the model as concrete feedback, for up to two rounds.
 7. **Answer and explain.** The answer comes back with the query and the evidence. When a returned name belongs to several different nodes (the graph has 21 different "Splinter" characters), each row says which one it is, using the node's `description`. The original rows must be reproduced exactly; otherwise a note says how many nodes share the name. Planned: a Personalized-PageRank → prize-collecting Steiner tree subgraph for the "show me why" view.
 
@@ -101,7 +101,7 @@ Runs are resumable (one JSON line per question and arm in `eval/results/<tag>.js
 - [x] Data-aware check for name-vs-node grouping
 - [ ] MCP server
 - [x] Disambiguate repeated names in answers (four "Splinter" rows → which Splinter each one is, from the node's `description`)
-- [ ] Deterministic check for same-label direction
+- [x] Data-aware check for same-label direction (on empty results)
 - [ ] Evidence view (PPR → PCST subgraph)
 - [ ] Browser demo on `@relate/relate-wasm`
 - [ ] Full evaluation on all 844 test questions, with per-check ablation

@@ -135,7 +135,8 @@ class RelateLens:
                 if not result["ok"]:
                     issues = [f"Execution failed: {result['error']}"]
                 elif self.postcheck:
-                    issues = checks.name_grouping_issues(cypher, result["rows"], self.ctx)
+                    issues = (checks.name_grouping_issues(cypher, result["rows"], self.ctx)
+                              + checks.direction_issues(cypher, result["rows"], self.ctx, self.runner.run))
             attempts.append(Attempt(cypher, issues))
             if not issues or rnd == self.max_repairs:
                 break
