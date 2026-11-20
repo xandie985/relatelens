@@ -155,6 +155,13 @@ class RelateLens:
                       attempts=attempts, unresolved_issues=unresolved, llm_calls=calls, usage=usage,
                       llm_seconds=round(seconds, 2), row_details=row_details, notes=notes)
 
+    def evidence(self, answer: Answer, **kwargs: Any):
+        """The subgraph connecting the question's entities to the answer (PPR -> prize-collecting Steiner tree).
+        Needs the `evidence` extra (numpy, pcst_fast)."""
+        from .evidence import explain
+
+        return explain(self.runner.run, self.ctx, answer.entities, answer.rows, cypher=answer.cypher, **kwargs)
+
     def _disambiguate(self, cypher: str, result: dict[str, Any]) -> tuple[list[dict[int, str]] | None, list[str]]:
         shared = disambiguate.shared_names_in(result["rows"], self.ctx)
         if not shared:

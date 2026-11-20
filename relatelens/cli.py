@@ -48,6 +48,8 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--no-hints", action="store_true", help="omit example edges and duplicate-name notes")
     a.add_argument("--json", action="store_true", help="print the full answer as JSON")
     a.add_argument("--rows", type=int, default=20, help="rows to print")
+    a.add_argument("--evidence", action="store_true", help="show the subgraph connecting question and answer")
+    a.add_argument("--mermaid", help="also write the evidence subgraph as a Mermaid diagram to this file")
 
     m = sub.add_parser("mcp", help="serve schema/check/run/ask as MCP tools over stdio")
     m.add_argument("db")
@@ -83,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     llm = OpenAICompatLLM(base_url=args.base_url, model=args.model, thinking=args.thinking)
     with RelateLens(args.db, llm, hints=not args.no_hints) as lens:
         ans = lens.ask(args.question)
+        ev = lens.evidence(ans) if (args.evidence or args.mermaid) and ans.status == "ok" else None
     if args.json:
         print(json.dumps(ans.to_dict(), indent=2, ensure_ascii=False, default=str))
         return 0 if ans.status != "error" else 1
@@ -106,6 +109,16 @@ def main(argv: list[str] | None = None) -> int:
         print(_table(ans.columns, ans.rows, args.rows))
     for n in ans.notes:
         print(f"Note: {n}")
+    if ev is not None:
+        print("\nEvidence:" if ev.edges else "\nEvidence: no connecting subgraph found")
+        print("\n".join(f"  {t}" for t in ev.triples()))
+        if ev.missing_seeds:
+            print(f"  (not connected: {', '.join(ev.missing_seeds)})")
+        if args.mermaid:
+            from pathlib import Path
+
+            Path(args.mermaid).write_text(ev.to_mermaid())
+            print(f"  Mermaid diagram written to {args.mermaid}")
     print(f"\n{len(ans.rows)} rows · {ans.llm_calls} LLM call(s) · {ans.llm_seconds}s")
     return 0
 

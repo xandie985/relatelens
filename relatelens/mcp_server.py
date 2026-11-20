@@ -79,12 +79,14 @@ def build_server(db_path: str, llm: LLM | None = None, **lens_kwargs: Any) -> MC
             return {"ok": not issues, "issues": issues, "executed": True, "columns": res["columns"], **_rows(res["rows"])}
 
     @server.tool(annotations=READ_ONLY)
-    def ask(question: str) -> dict[str, Any]:
+    def ask(question: str, evidence: bool = False) -> dict[str, Any]:
         """Answer a plain-English question: RelateLens links entities, writes Cypher, checks it against the graph,
-        repairs it if needed and runs it. Returns the final Cypher, the rows and every attempt with its issues."""
+        repairs it if needed and runs it. Returns the final Cypher, the rows and every attempt with its issues.
+        With evidence=true, also returns the subgraph connecting the question's entities to the answer."""
         with lock:
             a = lens().ask(question)
-        return {"status": a.status, "cypher": a.cypher, "columns": a.columns, **_rows(a.rows),
+            ev = lens().evidence(a).to_dict() if evidence and a.status == "ok" else None
+        return {"evidence": ev, "status": a.status, "cypher": a.cypher, "columns": a.columns, **_rows(a.rows),
                 "row_details": (a.row_details or [])[:MAX_ROWS], "notes": a.notes, "error": a.error,
                 "linked_entities": a.entities, "attempts": [vars(x) for x in a.attempts],
                 "unresolved_issues": a.unresolved_issues, "llm_calls": a.llm_calls}
