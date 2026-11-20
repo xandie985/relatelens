@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RelateLens Demo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1>RelateLens <span class="tag">in your browser</span></h1>
+    <p class="lede">Ask a question about an NBA graph. RelateLens writes Cypher, checks it against the live graph
+      before running it, and repairs it when a check fails. The database is
+      <a href="https://www.npmjs.com/package/@relate/relate-wasm">Relate compiled to WebAssembly</a>, running in this tab.</p>
+    <p id="status" class="status" role="status">Loading the graph…</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="card">
+    <h2>Ask</h2>
+    <form id="ask-form">
+      <label for="question" class="sr">Question</label>
+      <div class="row">
+        <input id="question" autocomplete="off" placeholder="Which teams did Michael Jordan play for?" required>
+        <button id="ask-btn" type="submit" disabled>Ask</button>
+      </div>
+      <div class="chips" id="examples"></div>
+    </form>
+    <details class="settings">
+      <summary>Language model</summary>
+      <p class="muted">Any OpenAI-compatible endpoint that allows browser requests (CORS), e.g. llama.cpp or vLLM.
+        Settings stay in this browser.</p>
+      <div class="grid">
+        <label>Base URL <input id="base-url" value="http://localhost:9931/v1"></label>
+        <label>Model <input id="model" value="unsloth/Qwen3.8-27B-GGUF:Q4_K_XL"></label>
+        <label>API key (optional) <input id="api-key" type="password" autocomplete="off"></label>
+        <label class="check"><input id="hints" type="checkbox" checked> Grounding hints</label>
+      </div>
+    </details>
+  </section>
+
+  <section class="card" id="trace" hidden>
+    <h2>What happened</h2>
+    <ol id="steps" class="steps"></ol>
+  </section>
+
+  <section class="card" id="answer" hidden>
+    <h2>Answer</h2>
+    <p id="answer-meta" class="muted"></p>
+    <pre id="answer-cypher" class="code"></pre>
+    <div id="answer-table" class="table-wrap"></div>
+  </section>
+
+  <section class="card">
+    <h2>Check your own Cypher</h2>
+    <p class="muted">No model needed. Try a reversed relationship, a misspelled name or an unknown property.</p>
+    <form id="check-form">
+      <label for="cypher" class="sr">Cypher</label>
+      <textarea id="cypher" rows="3" spellcheck="false">MATCH (t:Team)-[:playsFor]->(p:Player {name: 'Michael Jordon'}) RETURN t.name</textarea>
+      <div class="row end"><button id="check-btn" type="submit" disabled>Check and run</button></div>
+    </form>
+    <div id="check-out"></div>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Schema and grounding hints the model sees</summary>
+      <pre id="schema" class="code small"></pre>
+    </details>
+  </section>
+</main>
+
+<footer class="wrap muted small">
+  Data: NBA graph from <a href="https://github.com/megagonlabs/cypherbench">CypherBench</a> (Apache-2.0), derived from
+  Wikidata (CC0). <a href="https://github.com/xandie985/relate-neo4j-hkthn">Source</a>.
+</footer>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -15,3 +15,4 @@ build/
 
 # Eval run logs (summaries and records are committed)
 eval/results/*.log
+node_modules/

@@ -1,0 +1,13 @@
+{
+  "name": "relatelens-demo",
+  "private": true,
+  "type": "module",
+  "description": "RelateLens in the browser on @relate/relate-wasm",
+  "scripts": {
+    "test": "node --test test/lens.test.mjs",
+    "serve": "python3 -m http.server 8765"
+  },
+  "devDependencies": {
+    "@relate/relate-wasm": "1.1.0"
+  }
+}

@@ -64,3 +64,19 @@ def test_name_grouping_is_data_aware(ctx):
     assert checks.name_grouping_issues(q, [["Michael Jordan", 1]], ctx) == []
     node_grouped = "MATCH (p:Player)-[:playsPosition]->(:Position {name: 'point guard'}) WITH p, count(*) AS n RETURN p.name, n"
     assert checks.name_grouping_risks(node_grouped, ctx) == []
+
+
+def test_anchored_cross_product_is_not_an_issue():
+    assert checks.anchored_cross_product("MATCH (n:Player {name: 'A'}), (m:Player {name: 'B'}) RETURN n.name")
+    assert not checks.anchored_cross_product("MATCH (n:Player {name: 'A'}), (m:Team) RETURN n.name, m.name")
+    assert not checks.anchored_cross_product("MATCH (n:Player) RETURN n")
+    notif = {"ok": True, "notifications": [{"gql_status": "03N90", "description": "cross product"}]}
+    assert checks.explain_issues(notif, "MATCH (n:Player {name: 'A'}), (m:Player {name: 'B'}) RETURN n") == []
+    assert checks.explain_issues(notif, "MATCH (n:Player), (m:Team) RETURN n")
+
+
+def test_temporal_accessor_warning_is_ignored():
+    year = {"ok": True, "notifications": [{"gql_status": "01N52", "description": "The property key `year` does not exist in this database."}]}
+    assert checks.explain_issues(year, "MATCH (n) WHERE n.date.year = 1988 RETURN n") == []
+    shoe = {"ok": True, "notifications": [{"gql_status": "01N52", "description": "The property key `shoe` does not exist in this database."}]}
+    assert checks.explain_issues(shoe, "MATCH (n) RETURN n.shoe")

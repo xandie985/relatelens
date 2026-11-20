@@ -50,6 +50,21 @@ All tools are read-only.
 
 Run the tests (offline, on a small built-in graph): `pytest`.
 
+## Browser demo
+
+[`demo/`](demo/) runs RelateLens entirely in a browser tab: the NBA graph (4,327 nodes, 18,991 relationships) loads into
+[`@relate/relate-wasm`](https://www.npmjs.com/package/@relate/relate-wasm) in about 2 s, and a JavaScript port of the
+pipeline (introspection, linking, grounding hints, all pre- and post-execution checks, repair, name disambiguation)
+runs in a web worker. It talks to any OpenAI-compatible endpoint that allows browser requests, such as a local llama.cpp server.
+
+```bash
+cd demo && python3 -m http.server 8765    # then open http://localhost:8765
+```
+
+The "Check your own Cypher" box needs no model at all. On the NBA test questions, the JavaScript checks agree with the
+Python ones (same verdict on all 32 model-written queries we compared) and flag none of the 270 gold queries.
+`npm install && npm test` in `demo/` runs its offline tests against the WASM build.
+
 ## Why
 
 LLMs write plausible-looking Cypher that is quietly wrong. Relate often runs such queries **without any error** and returns an empty or misleading result:
@@ -136,7 +151,7 @@ Runs are resumable (one JSON line per question and arm in `eval/results/<tag>.js
 - [x] Disambiguate repeated names in answers (four "Splinter" rows → which Splinter each one is, from the node's `description`)
 - [x] Data-aware check for same-label direction (on empty results)
 - [x] Evidence view (PPR → PCST subgraph; `ask --evidence`, `--mermaid`, MCP `ask(evidence=true)`)
-- [ ] Browser demo on `@relate/relate-wasm`
+- [x] Browser demo on `@relate/relate-wasm` (`demo/`)
 - [ ] Full evaluation on all 844 test questions, with per-check ablation
 
 ## License

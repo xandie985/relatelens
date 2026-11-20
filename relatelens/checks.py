@@ -207,11 +207,40 @@ def name_grouping_issues(q: str, rows: list[list], ctx: GraphContext) -> list[st
     return list(dict.fromkeys(issues))
 
 
-def explain_issues(explain_result: dict) -> list[str]:
+def anchored_cross_product(q: str) -> bool:
+    """True if every comma-separated MATCH pattern pins each part to a named entity, e.g.
+    MATCH (a:Player {name: 'X'}), (b:Player {name: 'Y'}): a deliberate cross product of single nodes (comparisons)."""
+    masked = _STR.sub(lambda m: m.group(0)[0] + "_" * (len(m.group(0)) - 2) + m.group(0)[-1], q)
+    found = False
+    for m in re.finditer(r"\bMATCH\b(.*?)(?=\b(?:OPTIONAL\s+MATCH|MATCH|WITH|UNWIND|RETURN|WHERE|ORDER\s+BY|CALL|UNION)\b|$)",
+                         masked, re.I | re.S):
+        parts = _split_items(m.group(1))
+        if len(parts) < 2:
+            continue
+        found = True
+        if not all(re.search(r"\{[^}]*\bname\s*:", part) for part in parts):
+            return False
+    return found
+
+
+def explain_issues(explain_result: dict, cypher: str = "") -> list[str]:
     if not explain_result.get("ok"):
         return [f"EXPLAIN failed: {explain_result.get('error')}"]
+    skip_cross = bool(cypher) and anchored_cross_product(cypher)
     return [f"Database warning {n.get('gql_status')}: {n.get('description')}"
-            for n in explain_result.get("notifications", []) if (n.get("gql_status") or "") in REPAIR_STATUSES]
+            for n in explain_result.get("notifications", []) if (n.get("gql_status") or "") in REPAIR_STATUSES
+            and not (skip_cross and n.get("gql_status") == "03N90") and not _temporal_accessor(n)]
+
+
+TEMPORAL_FIELDS = {"year", "quarter", "month", "week", "weekyear", "day", "ordinaldate", "dayofweek", "dayofquarter",
+                   "hour", "minute", "second", "millisecond", "microsecond", "nanosecond", "timezone", "offset",
+                   "epochseconds", "epochmillis"}
+
+
+def _temporal_accessor(n: dict) -> bool:
+    """Relate's EXPLAIN reports `d.year` on a date value as an unknown property key (01N52); it is a valid accessor."""
+    m = re.search(r"property key `(\w+)`", n.get("description") or "")
+    return n.get("gql_status") == "01N52" and bool(m) and m.group(1).lower() in TEMPORAL_FIELDS
 
 
 def static_issues(q: str, ctx: GraphContext) -> list[str]:

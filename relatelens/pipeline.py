@@ -105,7 +105,7 @@ class RelateLens:
 
     def check(self, cypher: str) -> list[str]:
         """All pre-execution issues for a query (static checks + EXPLAIN). Empty list = looks fine."""
-        issues = checks.static_issues(cypher, self.ctx) + checks.explain_issues(self.runner.explain(cypher))
+        issues = checks.static_issues(cypher, self.ctx) + checks.explain_issues(self.runner.explain(cypher), cypher)
         return list(dict.fromkeys(issues))
 
     def ask(self, question: str) -> Answer:
