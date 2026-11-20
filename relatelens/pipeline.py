@@ -1,0 +1,143 @@
+"""link -> ground -> generate -> check -> repair -> run."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import checks
+from .context import GraphContext
+from .linking import Links, link
+from .llm import LLM, Completion, OpenAICompatLLM, extract_cypher
+from .runner import Runner
+
+PROMPT = """You translate questions into Cypher for a property-graph database (Neo4j-compatible Cypher).
+
+Graph schema:
+{schema}
+{grounding}
+Question: {question}
+
+Write one read-only Cypher query that answers the question. Return only the query, no explanation."""
+
+REPAIR = """{base}
+
+Your previous query:
+{query}
+
+Checking it against the database found these problems:
+{issues}
+
+Write a corrected query. Return only the query, no explanation."""
+
+
+@dataclass
+class Attempt:
+    cypher: str
+    issues: list[str]
+
+
+@dataclass
+class Answer:
+    question: str
+    cypher: str
+    status: str                      # "ok" | "empty" | "error"
+    columns: list[str] = field(default_factory=list)
+    rows: list[list[Any]] = field(default_factory=list)
+    error: str | None = None
+    entities: list[tuple[str, str]] = field(default_factory=list)
+    attempts: list[Attempt] = field(default_factory=list)
+    unresolved_issues: list[str] = field(default_factory=list)
+    llm_calls: int = 0
+    usage: dict[str, int] = field(default_factory=dict)
+    llm_seconds: float = 0.0
+
+    @property
+    def repaired(self) -> bool:
+        return len(self.attempts) > 1
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class RelateLens:
+    """Ask questions of a Relate database in plain English.
+
+    >>> lens = RelateLens("graph.rl", OpenAICompatLLM(base_url="http://localhost:8080/v1", model="qwen"))
+    >>> lens.ask("Which players played for the Chicago Bulls?").rows
+    """
+
+    def __init__(self, db_path: str | Path, llm: LLM | None = None, *, context: GraphContext | None = None,
+                 hints: bool = True, max_repairs: int = 2, run_timeout: float = 20.0) -> None:
+        self.db_path = str(db_path)
+        self.llm = llm or OpenAICompatLLM()
+        self.ctx = context or GraphContext.from_db(self.db_path)
+        self.hints = hints
+        self.max_repairs = max_repairs
+        self.runner = Runner(self.db_path, run_timeout=run_timeout)
+
+    def close(self) -> None:
+        self.runner.close()
+
+    def __enter__(self) -> "RelateLens":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # ------------------------------------------------------------------
+    def prompt(self, question: str, links: Links | None = None) -> str:
+        links = links or link(question, self.ctx)
+        grounding = "\n".join(x for x in (self.ctx.hints_text() if self.hints else "", links.prompt_text()) if x)
+        return PROMPT.format(schema=self.ctx.schema_text(), grounding=f"\n{grounding}\n" if grounding else "",
+                             question=question)
+
+    def check(self, cypher: str) -> list[str]:
+        """All pre-execution issues for a query (static checks + EXPLAIN). Empty list = looks fine."""
+        issues = checks.static_issues(cypher, self.ctx) + checks.explain_issues(self.runner.explain(cypher))
+        return list(dict.fromkeys(issues))
+
+    def ask(self, question: str) -> Answer:
+        links = link(question, self.ctx)
+        base = self.prompt(question, links)
+        usage: dict[str, int] = {}
+        calls = 0
+        seconds = 0.0
+
+        def generate(prompt: str) -> str:
+            nonlocal calls, seconds
+            c: Completion = self.llm.complete(prompt)
+            calls += 1
+            seconds += c.seconds
+            for k, v in c.usage.items():
+                usage[k] = usage.get(k, 0) + v
+            return extract_cypher(c.text)
+
+        cypher = generate(base)
+        attempts: list[Attempt] = []
+        result: dict[str, Any] | None = None
+        for rnd in range(self.max_repairs + 1):
+            issues = self.check(cypher)
+            result = None
+            if not issues:
+                result = self.runner.run(cypher)
+                if not result["ok"]:
+                    issues = [f"Execution failed: {result['error']}"]
+                else:
+                    issues = checks.name_grouping_issues(cypher, result["rows"], self.ctx)
+            attempts.append(Attempt(cypher, issues))
+            if not issues or rnd == self.max_repairs:
+                break
+            cypher = generate(REPAIR.format(base=base, query=cypher, issues="\n".join(f"- {i}" for i in issues)))
+        if result is None:
+            result = self.runner.run(cypher)
+
+        unresolved = attempts[-1].issues if attempts[-1].cypher == cypher else []
+        if result["ok"]:
+            status = "ok" if result["rows"] else "empty"
+        else:
+            status = "error"
+        return Answer(question=question, cypher=cypher, status=status, columns=result.get("columns", []),
+                      rows=result.get("rows", []), error=result.get("error"), entities=links.entities,
+                      attempts=attempts, unresolved_issues=unresolved, llm_calls=calls, usage=usage,
+                      llm_seconds=round(seconds, 2))

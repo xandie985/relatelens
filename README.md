@@ -4,7 +4,36 @@
 
 You ask a question in plain English. RelateLens writes the Cypher, checks it against the live graph before running it, repairs it when something is off, and shows you the evidence behind the answer.
 
-> Status: **in development** for the Relate by Neo4j hackathon (submission due 11 Dec 2026). The feasibility tests are done and passed (see [Results so far](#results-so-far)); the product code is being built in this repository.
+> Status: **in development** for the Relate by Neo4j hackathon (submission due 11 Dec 2026). The feasibility tests passed (see [Results so far](#results-so-far)), and the core pipeline is available here as the `relatelens` Python package and CLI.
+
+## Quickstart
+
+```bash
+uv venv && uv pip install -e ".[dev]"
+
+# 1. See what RelateLens learns from your database (schema, example edges, duplicate names)
+relatelens schema my_graph.rl
+
+# 2. Check a Cypher query before running it (no LLM needed)
+relatelens check my_graph.rl "MATCH (t:Team)-[:playsFor]->(p:Player) RETURN p.name"
+# - Direction reversed: :playsFor goes (:Player)-[:playsFor]->(:Team), not (:Team)-[:playsFor]->(:Player).
+
+# 3. Ask a question, using any OpenAI-compatible endpoint (llama.cpp, Ollama, vLLM, hosted)
+export RELATELENS_BASE_URL=http://localhost:8080/v1 RELATELENS_MODEL=qwen
+relatelens ask my_graph.rl "Which point guards have won the most awards?"
+```
+
+From Python:
+
+```python
+from relatelens import RelateLens, OpenAICompatLLM
+
+with RelateLens("my_graph.rl", OpenAICompatLLM(base_url="http://localhost:8080/v1", model="qwen")) as lens:
+    ans = lens.ask("Who were the teachers of Raphael?")
+    print(ans.cypher, ans.rows, ans.attempts)   # attempts = each query tried and the issues found
+```
+
+Run the tests (offline, on a small built-in graph): `pytest`.
 
 ## Why
 
@@ -21,14 +50,16 @@ RelateLens catches these by grounding every query in the actual graph, not just 
 
 ## How it works
 
+0. **Introspect.** Read the schema straight from the database (`db.schema.*` procedures plus the real relationship directions), so any Relate graph works without a hand-written schema.
 1. **Link.** Find the entities and categorical values the question mentions, using the exact names stored in the graph.
 2. **Ground.** Give the model the schema plus graph-derived context: real example edges for each relationship type (so direction is unambiguous) and which labels have non-unique names.
 3. **Generate.** The LLM writes Cypher.
 4. **Check before running.**
    - A static checker looks for unknown labels, relationship types and properties; reversed directions; names that don't exist (and suggests the closest real ones); and disconnected `MATCH` clauses.
    - Relate's `EXPLAIN` adds errors and notifications such as `01N50`–`01N52` (unknown names) and `03N90` (cross product).
-5. **Repair.** Problems go back to the model as concrete feedback, for up to two rounds.
-6. **Run and explain.** The query is executed and the answer comes back with the query and the evidence. Planned: a Personalized-PageRank → prize-collecting Steiner tree subgraph for the "show me why" view.
+5. **Run and check the result.** If the query groups or de-duplicates by `name` on a label where names repeat, *and* the result really contains a shared name, the merge is reported. Checking the actual result avoids false alarms: on the Qwen run, a static-only version flagged 20 correct answers, while this version flags 3.
+6. **Repair.** Problems go back to the model as concrete feedback, for up to two rounds.
+7. **Answer and explain.** The query is executed and the answer comes back with the query and the evidence. Planned: a Personalized-PageRank → prize-collecting Steiner tree subgraph for the "show me why" view.
 
 Everything runs locally: Relate is embedded and the LLM can be a local model (tested with Qwen3.8-27B on llama.cpp).
 
@@ -55,8 +86,11 @@ Relate compatibility, checked by running all 2,286 CypherBench gold queries for 
 ## Roadmap
 
 - [x] Feasibility tests: loading, gold-query compatibility, EXPLAIN diagnostics, browser (WASM) load and vector search, paired LLM test
-- [ ] Package the pipeline (link → ground → check → repair → run) as a library and an MCP server
-- [ ] Deterministic checks for name-vs-node grouping and same-label direction
+- [x] Package the pipeline (introspect → link → ground → check → run → repair) as a library and CLI
+- [x] Data-aware check for name-vs-node grouping
+- [ ] MCP server
+- [ ] Disambiguate repeated names in answers (e.g. four different "Splinter" nodes → show their universe)
+- [ ] Deterministic check for same-label direction
 - [ ] Evidence view (PPR → PCST subgraph)
 - [ ] Browser demo on `@relate/relate-wasm`
 - [ ] Full evaluation on all 844 test questions, with per-check ablation

@@ -1,0 +1,96 @@
+"""relatelens CLI.
+
+  relatelens schema  GRAPH.rl                 show the introspected schema and grounding hints
+  relatelens check   GRAPH.rl "MATCH ..."     run the pre-execution checks on a query (no LLM)
+  relatelens ask     GRAPH.rl "question"      answer a question (needs an OpenAI-compatible LLM endpoint)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+from .context import GraphContext
+from .llm import OpenAICompatLLM
+from .pipeline import RelateLens
+
+
+def _table(columns: list[str], rows: list[list], limit: int) -> str:
+    shown = rows[:limit]
+    cells = [[str(c) for c in columns]] + [[json.dumps(v, ensure_ascii=False) if not isinstance(v, str) else v
+                                             for v in r] for r in shown]
+    widths = [min(40, max(len(r[i]) for r in cells)) for i in range(len(columns))]
+    fmt = lambda r: "  ".join(c[:40].ljust(w) for c, w in zip(r, widths))  # noqa: E731
+    out = [fmt(cells[0]), "  ".join("-" * w for w in widths)] + [fmt(r) for r in cells[1:]]
+    if len(rows) > limit:
+        out.append(f"... {len(rows) - limit} more rows")
+    return "\n".join(out)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="relatelens", description="Grounded, self-repairing Text2Cypher for Relate.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("schema", help="show the introspected schema and grounding hints")
+    s.add_argument("db")
+
+    c = sub.add_parser("check", help="run the pre-execution checks on a Cypher query")
+    c.add_argument("db")
+    c.add_argument("cypher")
+
+    a = sub.add_parser("ask", help="answer a question in plain English")
+    a.add_argument("db")
+    a.add_argument("question")
+    a.add_argument("--base-url", help="OpenAI-compatible endpoint (default: $RELATELENS_BASE_URL)")
+    a.add_argument("--model", help="model name (default: $RELATELENS_MODEL)")
+    a.add_argument("--thinking", action="store_true", help="let reasoning models think (slower)")
+    a.add_argument("--no-hints", action="store_true", help="omit example edges and duplicate-name notes")
+    a.add_argument("--json", action="store_true", help="print the full answer as JSON")
+    a.add_argument("--rows", type=int, default=20, help="rows to print")
+
+    args = ap.parse_args(argv)
+
+    if args.cmd == "schema":
+        ctx = GraphContext.from_db(args.db)
+        print(ctx.schema_text())
+        hints = ctx.hints_text()
+        if hints:
+            print("\n" + hints)
+        return 0
+
+    if args.cmd == "check":
+        ctx = GraphContext.from_db(args.db, examples=False)
+        with RelateLens(args.db, llm=None, context=ctx) as lens:
+            issues = lens.check(args.cypher)
+        if not issues:
+            print("No issues found.")
+            return 0
+        print("\n".join(f"- {i}" for i in issues))
+        return 1
+
+    llm = OpenAICompatLLM(base_url=args.base_url, model=args.model, thinking=args.thinking)
+    with RelateLens(args.db, llm, hints=not args.no_hints) as lens:
+        ans = lens.ask(args.question)
+    if args.json:
+        print(json.dumps(ans.to_dict(), indent=2, ensure_ascii=False, default=str))
+        return 0 if ans.status != "error" else 1
+    if ans.entities:
+        print("Linked: " + ", ".join(f"{n} (:{lab})" for n, lab in ans.entities))
+    for i, att in enumerate(ans.attempts, 1):
+        if att.issues:
+            print(f"\nAttempt {i} had issues (repaired):" if i < len(ans.attempts) else f"\nAttempt {i} issues:")
+            print("\n".join(f"  - {x}" for x in att.issues))
+    print(f"\nCypher:\n{ans.cypher}\n")
+    if ans.status == "error":
+        print(f"Error: {ans.error}", file=sys.stderr)
+        return 1
+    if ans.status == "empty":
+        print("(no rows)")
+    else:
+        print(_table(ans.columns, ans.rows, args.rows))
+    print(f"\n{len(ans.rows)} rows · {ans.llm_calls} LLM call(s) · {ans.llm_seconds}s")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
