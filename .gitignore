@@ -1,0 +1,7 @@
+# Private local folders and secrets (never push)
+/Data/
+Data/
+Docs/
+/Docs/
+*.pdf
+.env
