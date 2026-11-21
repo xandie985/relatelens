@@ -120,6 +120,20 @@ Paired test on 100 questions sampled from the [CypherBench](https://github.com/m
 | Qwen3.8-27B (Q4, local, llama.cpp) | 57% | **68%** (+11, p = 0.007) | **77%** (+20, p = 0.0001) |
 | Gemini 3.5 Flash-Lite | 67% | 72% (+5, n.s.) | — |
 
+Full test split for these three domains (all 844 questions), same model, baseline vs. the complete pipeline
+(pipeline as of commit `2e769cf`: linking, hints, pre-execution checks, name-grouping check, up to 2 repairs):
+
+| | Baseline | RelateLens | flight_accident | nba | fictional_character |
+|---|---|---|---|---|---|
+| Execution accuracy | 61.8% | **75.9%** (+14.1) | 73.0 → 85.7 | 62.6 → 81.9 | 55.8 → 67.0 |
+| Lenient (extra columns allowed) | 65.3% | 79.9% | | | |
+
+- RelateLens alone gets 148 questions right that the baseline misses; the reverse happens 29 times (exact McNemar p ≈ 2·10⁻²⁰).
+- 124 answers went through repair; 95 of those ended correct. Query errors dropped from 26 to 0, empty results from 106 to 50.
+- Cost: 1.21 model calls and 32 s of model time per question on a local Q4 27B model (baseline: 1 call, 17 s); the prompt is about 3x longer because of the schema hints.
+
+Records: `eval/results/qwen27b_all844.jsonl`, summary: `eval/results/qwen27b_all844_summary.json`.
+
 Relate compatibility, checked by running all 2,286 CypherBench gold queries for these domains (plus `terrorist_attack` from the train split) on Relate 1.1.0:
 - **All 2,286 execute.**
 - **2,277 match the gold answer exactly.** The other 9 are ties in `ORDER BY … LIMIT 1`.

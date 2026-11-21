@@ -1,0 +1,54 @@
+{
+  "n_questions": 844,
+  "arms": {
+    "baseline": {
+      "ex": 61.8,
+      "ex_lenient": 65.3,
+      "per_domain": {
+        "fictional_character": 55.8,
+        "flight_accident": 73.0,
+        "nba": 62.6
+      },
+      "status": {
+        "ok": 712,
+        "empty": 106,
+        "error": 26
+      },
+      "repaired": 0,
+      "llm_calls": 844,
+      "tokens_in": 326548,
+      "llm_seconds": 14102.7
+    },
+    "full": {
+      "ex": 75.9,
+      "ex_lenient": 79.9,
+      "per_domain": {
+        "fictional_character": 67.0,
+        "flight_accident": 85.7,
+        "nba": 81.9
+      },
+      "status": {
+        "ok": 794,
+        "empty": 50
+      },
+      "repaired": 124,
+      "llm_calls": 1019,
+      "tokens_in": 1087522,
+      "llm_seconds": 27189.8,
+      "vs_baseline": {
+        "gain_pts": 14.1,
+        "only_this": 148,
+        "only_baseline": 29,
+        "mcnemar_p": 0.0
+      }
+    }
+  },
+  "tag": "qwen27b_all844",
+  "domains": [
+    "flight_accident",
+    "nba",
+    "fictional_character"
+  ],
+  "sample": "all",
+  "seed": 42
+}
