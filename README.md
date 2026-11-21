@@ -134,6 +134,25 @@ Full test split for these three domains (all 844 questions), same model, baselin
 
 Records: `eval/results/qwen27b_all844.jsonl`, summary: `eval/results/qwen27b_all844_summary.json`.
 
+Ablation on a stratified sample of 100 of those questions (seed 42), current pipeline, one stage switched off at a time.
+"Full only / arm only" counts questions that one side answers correctly and the other doesn't:
+
+| Variant | Accuracy | vs. full: full only / arm only | p (exact McNemar) |
+|---|---|---|---|
+| Baseline (no RelateLens) | 55% | 26 / 1 | < 10⁻⁶ |
+| **Full pipeline** | **80%** | | |
+| without graph-grounded hints | 71% | 10 / 1 | 0.012 |
+| without result checks (name grouping, direction) | 74% | 6 / 0 | 0.031 |
+| without entity linking | 75% | 7 / 2 | 0.18 |
+| without pre-execution checks | 80% | 0 / 0 | 1.0 |
+
+- The hints and the result-aware checks carry the gain. Linking helps, but on 100 questions the difference isn't significant.
+- The pre-execution checks changed no answer on this sample: with hints in the prompt, the model rarely writes a wrong label,
+  direction or name, and an empty result still triggers the result checks. They remain useful as a standalone tool
+  (`relatelens check`, MCP `check`/`run`, the browser demo) for Cypher written by people or other agents.
+
+Records: `eval/results/qwen27b_ablation100.jsonl`, summary: `eval/results/qwen27b_ablation100_summary.json`.
+
 Relate compatibility, checked by running all 2,286 CypherBench gold queries for these domains (plus `terrorist_attack` from the train split) on Relate 1.1.0:
 - **All 2,286 execute.**
 - **2,277 match the gold answer exactly.** The other 9 are ties in `ORDER BY … LIMIT 1`.
@@ -166,7 +185,7 @@ Runs are resumable (one JSON line per question and arm in `eval/results/<tag>.js
 - [x] Data-aware check for same-label direction (on empty results)
 - [x] Evidence view (PPR → PCST subgraph; `ask --evidence`, `--mermaid`, MCP `ask(evidence=true)`)
 - [x] Browser demo on `@relate/relate-wasm` (`demo/`)
-- [ ] Full evaluation on all 844 test questions, with per-check ablation
+- [x] Full evaluation on all 844 test questions, with per-check ablation
 
 ## License
 
