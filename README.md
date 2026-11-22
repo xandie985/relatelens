@@ -1,6 +1,6 @@
 # RelateLens
 
-[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI](https://github.com/xandie985/relatelens/actions/workflows/ci.yml/badge.svg)](https://github.com/xandie985/relatelens/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **Grounded, self-repairing Text2Cypher for [Relate](https://relatedb.ai), Neo4j's embedded graph database.**
@@ -16,7 +16,7 @@ Built for the Relate by Neo4j hackathon. On 844 [CypherBench](https://github.com
 Needs Python 3.11+ and [uv](https://docs.astral.sh/uv/) (or plain `pip`).
 
 ```bash
-git clone https://github.com/OWNER/REPO.git && cd REPO
+git clone https://github.com/xandie985/relatelens.git && cd relatelens
 uv venv && source .venv/bin/activate && uv pip install -e ".[dev]"
 
 # Build the example graph: CypherBench's NBA graph, 4,327 nodes and 18,991 relationships (about 1 s)
