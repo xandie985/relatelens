@@ -33,7 +33,8 @@ relatelens check examples/nba.rl "MATCH (p:Player {name: 'Micheal Jordan'}) RETU
 
 # 3. Ask a question, using any OpenAI-compatible endpoint (llama.cpp, Ollama, vLLM, hosted)
 export RELATELENS_BASE_URL=http://localhost:8080/v1 RELATELENS_MODEL=qwen
-relatelens ask examples/nba.rl "Which teams did Mike James play for?"
+relatelens ask examples/nba.rl "What are the names of the players the Chicago Bulls drafted in 1984?"
+# MATCH (p:Player)-[d:draftedBy {year: 1984}]->(t:Team {name: 'Chicago Bulls'}) RETURN p.name   -> Michael Jordan
 ```
 
 Any Relate `.rl` file works in place of `examples/nba.rl`: the schema is read from the database itself.
