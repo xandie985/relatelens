@@ -81,7 +81,7 @@ def summarize(recs: list[dict], arms: list[str]) -> dict:
             b = sum(by[(q, a)]["correct"] and not by[(q, "baseline")]["correct"] for q in complete)
             c = sum(by[(q, "baseline")]["correct"] and not by[(q, a)]["correct"] for q in complete)
             out["arms"][a]["vs_baseline"] = {"gain_pts": round(100 * (b - c) / max(1, len(complete)), 1),
-                                             "only_this": b, "only_baseline": c, "mcnemar_p": round(mcnemar_exact(b, c), 5)}
+                                             "only_this": b, "only_baseline": c, "mcnemar_p": float(f"{mcnemar_exact(b, c):.3g}")}
     return out
 
 

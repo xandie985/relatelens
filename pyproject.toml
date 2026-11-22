@@ -3,6 +3,8 @@ name = "relatelens"
 version = "0.1.0"
 description = "Grounded, self-repairing Text2Cypher for Relate, Neo4j's embedded graph database"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "relate-db>=1.1.0",

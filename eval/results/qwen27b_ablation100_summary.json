@@ -39,7 +39,7 @@
         "gain_pts": 25.0,
         "only_this": 26,
         "only_baseline": 1,
-        "mcnemar_p": 0.0
+        "mcnemar_p": 4.17e-07
       }
     },
     "no_hints": {
@@ -62,53 +62,7 @@
         "gain_pts": 16.0,
         "only_this": 17,
         "only_baseline": 1,
-        "mcnemar_p": 0.00014
-      }
-    },
-    "no_link": {
-      "ex": 75.0,
-      "ex_lenient": 79.0,
-      "per_domain": {
-        "fictional_character": 63.0,
-        "flight_accident": 81.8,
-        "nba": 87.5
-      },
-      "status": {
-        "ok": 95,
-        "empty": 5
-      },
-      "repaired": 19,
-      "llm_calls": 122,
-      "tokens_in": 118345,
-      "llm_seconds": 2924.9,
-      "vs_baseline": {
-        "gain_pts": 20.0,
-        "only_this": 22,
-        "only_baseline": 2,
-        "mcnemar_p": 4e-05
-      }
-    },
-    "no_checks": {
-      "ex": 80.0,
-      "ex_lenient": 83.0,
-      "per_domain": {
-        "fictional_character": 71.7,
-        "flight_accident": 86.4,
-        "nba": 87.5
-      },
-      "status": {
-        "ok": 98,
-        "empty": 2
-      },
-      "repaired": 12,
-      "llm_calls": 112,
-      "tokens_in": 120745,
-      "llm_seconds": 2745.9,
-      "vs_baseline": {
-        "gain_pts": 25.0,
-        "only_this": 26,
-        "only_baseline": 1,
-        "mcnemar_p": 0.0
+        "mcnemar_p": 0.000145
       }
     },
     "no_post": {
@@ -131,7 +85,53 @@
         "gain_pts": 19.0,
         "only_this": 20,
         "only_baseline": 1,
-        "mcnemar_p": 2e-05
+        "mcnemar_p": 2.1e-05
+      }
+    },
+    "no_link": {
+      "ex": 75.0,
+      "ex_lenient": 79.0,
+      "per_domain": {
+        "fictional_character": 63.0,
+        "flight_accident": 81.8,
+        "nba": 87.5
+      },
+      "status": {
+        "ok": 95,
+        "empty": 5
+      },
+      "repaired": 19,
+      "llm_calls": 122,
+      "tokens_in": 118345,
+      "llm_seconds": 2924.9,
+      "vs_baseline": {
+        "gain_pts": 20.0,
+        "only_this": 22,
+        "only_baseline": 2,
+        "mcnemar_p": 3.59e-05
+      }
+    },
+    "no_checks": {
+      "ex": 80.0,
+      "ex_lenient": 83.0,
+      "per_domain": {
+        "fictional_character": 71.7,
+        "flight_accident": 86.4,
+        "nba": 87.5
+      },
+      "status": {
+        "ok": 98,
+        "empty": 2
+      },
+      "repaired": 12,
+      "llm_calls": 112,
+      "tokens_in": 120745,
+      "llm_seconds": 2745.9,
+      "vs_baseline": {
+        "gain_pts": 25.0,
+        "only_this": 26,
+        "only_baseline": 1,
+        "mcnemar_p": 4.17e-07
       }
     }
   },

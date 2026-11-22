@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+      - run: uv venv && uv pip install -e ".[dev]"
+      - run: uv run pytest -q
+      - name: Quickstart smoke test on the example graph
+        run: |
+          uv run python scripts/build_example.py
+          uv run relatelens schema examples/nba.rl > /dev/null
+          out=$(uv run relatelens check examples/nba.rl "MATCH (t:Team)-[:playsFor]->(p:Player) RETURN p.name" || true)
+          echo "$out"
+          echo "$out" | grep -q "Direction reversed"
+
+  demo:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: demo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm test

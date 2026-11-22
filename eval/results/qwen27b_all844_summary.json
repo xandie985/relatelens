@@ -39,7 +39,7 @@
         "gain_pts": 14.1,
         "only_this": 148,
         "only_baseline": 29,
-        "mcnemar_p": 0.0
+        "mcnemar_p": 2e-20
       }
     }
   },
