@@ -12,7 +12,7 @@ Nothing below is vendored into this repository except the demo graph, which is n
 | [rapidfuzz](https://github.com/rapidfuzz/RapidFuzz) | Fuzzy entity linking and closest-name suggestions | MIT |
 | [mcp](https://github.com/modelcontextprotocol/python-sdk) (optional, `[mcp]`) | MCP server | MIT |
 | [numpy](https://numpy.org) (optional, `[evidence]`) | Personalized PageRank | BSD-3-Clause (and bundled permissive licenses) |
-| [pcst_fast](https://github.com/fraenkel-lab/pcst_fast) (optional, `[evidence]`) | Prize-collecting Steiner tree for the evidence view | MIT (its LICENSE file; the PyPI metadata field says GPL) |
+| [pcst_fast](https://github.com/fraenkel-lab/pcst_fast) (optional, `[evidence]`) | Prize-collecting Steiner tree for the evidence view | MIT (its LICENSE file; the PyPI metadata field says GPL). Its 1.0.10 Linux wheels give wrong results with NumPy 2, so the extras pin NumPy < 2 on Linux and RelateLens checks it on first use. |
 | [pytest](https://pytest.org) (dev) | Tests | MIT |
 
 ## Browser demo

@@ -14,8 +14,9 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.3"]
-evidence = ["numpy>=1.24", "pcst_fast>=1.0"]
-dev = ["pytest>=8", "mcp>=2.3", "numpy>=1.24", "pcst_fast>=1.0"]
+# pcst_fast 1.0.10's Linux wheels return wrong trees with NumPy 2, so Linux stays on NumPy 1.x there
+evidence = ["numpy>=1.24", "numpy<2; sys_platform == 'linux'", "pcst_fast>=1.0"]
+dev = ["pytest>=8", "mcp>=2.3", "numpy>=1.24", "numpy<2; sys_platform == 'linux'", "pcst_fast>=1.0"]
 
 [project.scripts]
 relatelens = "relatelens.cli:main"

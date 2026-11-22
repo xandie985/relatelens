@@ -21,6 +21,30 @@ from .context import GraphContext
 
 RunFn = Callable[..., dict[str, Any]]
 
+_PCST_OK: bool | None = None
+
+
+def _pcst():
+    """Import pcst_fast and check it once on a 4-node graph whose answer is known.
+
+    Some prebuilt pcst_fast wheels (1.0.10 on Linux x86-64 with NumPy 2) return garbage instead of raising, which would
+    silently produce a wrong evidence tree.
+    """
+    global _PCST_OK
+    import numpy as np
+    import pcst_fast
+
+    if _PCST_OK is None:
+        edges = np.array([[0, 1], [1, 2], [2, 3], [0, 3]], dtype=np.int64)
+        nodes, kept = pcst_fast.pcst_fast(edges, np.array([10.0, 0.1, 0.1, 10.0]), np.array([1.0, 1.0, 1.0, 5.0]),
+                                          -1, 1, "gw", 0)
+        _PCST_OK = sorted(nodes.tolist()) == [0, 1, 2, 3] and sorted(kept.tolist()) == [0, 1, 2]
+    if not _PCST_OK:
+        raise RuntimeError("pcst_fast returns wrong results in this environment (a known problem with its prebuilt "
+                           "Linux wheels and NumPy 2). Install NumPy < 2, or build it from source: "
+                           "pip install --no-binary pcst_fast --force-reinstall pcst_fast")
+    return pcst_fast
+
 
 @dataclass
 class Evidence:
@@ -124,8 +148,8 @@ def explain(run: RunFn, ctx: GraphContext, question_entities: list[tuple[str, st
             *, cypher: str = "", max_answer_rows: int = 10, max_edges_shown: int = 40, hub_degree: int = 150,
             other_prize: float = 0.3, query_type_discount: float = 0.2) -> Evidence:
     import numpy as np
-    import pcst_fast
 
+    pcst_fast = _pcst()
     named = list(dict.fromkeys(question_entities))
     for row in answer_rows[:max_answer_rows]:
         for c in row:

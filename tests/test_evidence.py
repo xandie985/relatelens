@@ -37,3 +37,9 @@ def test_prune_leaves_keeps_only_terminal_leaves():
 
     edges = [("a", "r", "b"), ("b", "r", "c"), ("c", "r", "x"), ("x", "r", "y")]
     assert _prune_leaves(edges, {"a", "c"}) == [("a", "r", "b"), ("b", "r", "c")]
+
+
+def test_pcst_fast_self_check_passes():
+    from relatelens.evidence import _pcst
+
+    assert _pcst() is not None
