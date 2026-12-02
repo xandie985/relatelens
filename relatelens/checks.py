@@ -6,6 +6,7 @@ Validated to raise no issue on any of the 844 CypherBench test gold queries.
 """
 from __future__ import annotations
 
+import json
 import re
 
 from .context import GraphContext
@@ -378,6 +379,52 @@ def pinned_count_issues(q: str, ctx: GraphContext) -> list[str]:
                     f"Keep the filter on one variable and count related :{lab} nodes with a separate OPTIONAL MATCH variable."
                 )
     return issues
+
+
+_EXPR_KEYWORDS = {"AS", "AND", "OR", "NOT", "XOR", "NULL", "TRUE", "FALSE", "IS", "IN", "CASE", "WHEN", "THEN",
+                  "ELSE", "END", "STARTS", "ENDS", "WITH", "CONTAINS", "DISTINCT"}
+
+
+def _row_key(r: list) -> str:
+    return json.dumps(r, sort_keys=True, default=str)
+
+
+def dedupe_rewrite(q: str, rows: list[list], ctx: GraphContext) -> str | None:
+    """Result-aware: when the result repeats rows and the final RETURN only projects properties of matched nodes
+    (no DISTINCT, no aggregate), return the query with `WITH DISTINCT <those nodes>` before RETURN. That keeps
+    one row per node combination (the same nodes reached by several paths, e.g. two stints at one team), while
+    different nodes that only share a name stay separate. None when the rewrite does not apply."""
+    if len(rows) < 2 or len({_row_key(r) for r in rows}) == len(rows):
+        return None
+    m = _mask_literals(q)
+    if re.search(r"\bUNION\b|\bCALL\s*\{", m, re.I):
+        return None
+    rets = list(re.finditer(r"\bRETURN\b", m, re.I))
+    if not rets:
+        return None
+    kw = rets[-1]
+    tail = re.search(r"\b(ORDER\s+BY|SKIP|LIMIT)\b", m[kw.end():], re.I)
+    body = m[kw.end(): kw.end() + tail.start()] if tail else m[kw.end():]
+    if re.match(r"\s*DISTINCT\b", body, re.I) or _AGG.search(body):
+        return None
+    var_label, _ = bindings(q, ctx)
+    used: set[str] = set()
+    for item in _split_items(body):
+        expr = re.split(r"\s+AS\s+", item, flags=re.I)[0]
+        for tok in re.findall(r"(?<![.\w$])([A-Za-z_]\w*)\b(?!\s*\()", expr):
+            if tok.upper() in _EXPR_KEYWORDS or not tok.strip("_"):
+                continue
+            if tok not in var_label:
+                return None
+            used.add(tok)
+    if not used:
+        return None
+    return f"{q[:kw.start()]}WITH DISTINCT {', '.join(sorted(used))}\n{q[kw.start():]}"
+
+
+def is_pure_dedupe(rows: list[list], new_rows: list[list]) -> bool:
+    """`new_rows` only drops repeated rows of `rows`: fewer rows, same set of distinct rows."""
+    return 0 < len(new_rows) < len(rows) and {_row_key(r) for r in new_rows} == {_row_key(r) for r in rows}
 
 
 def static_issues(q: str, ctx: GraphContext) -> list[str]:

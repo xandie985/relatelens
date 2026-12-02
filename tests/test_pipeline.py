@@ -1,4 +1,4 @@
-from relatelens import Completion, RelateLens
+from relatelens import Completion, RelateLens, checks
 from relatelens.cli import main
 from relatelens.llm import extract_cypher
 
@@ -68,3 +68,27 @@ def test_cli_check(graph_path, capsys):
     assert main(["check", graph_path, "MATCH (p:Player)-[:playsFor]->(t:Team) RETURN p.name"]) == 0
     assert main(["check", graph_path, "MATCH (t:Team)-[:playsFor]->(p:Player) RETURN p.name"]) == 1
     assert "Direction reversed" in capsys.readouterr().out
+
+
+def test_repeated_rows_are_deduplicated_by_node(graph_path, ctx):
+    """Several paths to the same node repeat rows; de-duplicate per node, never merge nodes that share a name."""
+    q = "MATCH (p:Player)-[:playsPosition]->(pos:Position) RETURN pos.name"
+    with RelateLens(graph_path, ScriptedLLM(q)) as lens:
+        ans = lens.ask("Which positions do players play?")
+    assert sorted(ans.rows) == [["point guard"], ["shooting guard"]]
+    assert "WITH DISTINCT pos" in ans.cypher and ans.attempts[0].cypher == q
+    assert ans.llm_calls == 1 and not ans.repaired and "Removed 2 repeated row(s)" in ans.notes[0]
+
+    rows4 = [["point guard"], ["point guard"], ["shooting guard"], ["shooting guard"]]
+    assert checks.dedupe_rewrite(q + " ORDER BY pos.name", rows4, ctx).endswith("RETURN pos.name ORDER BY pos.name")
+    for skip in ("MATCH (p:Player)-[:playsPosition]->(pos:Position) RETURN DISTINCT pos.name",
+                 "MATCH (p:Player)-[:playsPosition]->(pos:Position) RETURN pos.name, count(p) AS n",
+                 "MATCH (p:Player)-[r:playsFor]->(t:Team) RETURN t.name, r.start_year"):
+        assert checks.dedupe_rewrite(skip, rows4, ctx) is None, skip
+    assert checks.dedupe_rewrite(q, [["a"], ["b"]], ctx) is None  # nothing repeated
+
+    # two Mike James nodes: the rewrite keeps one row per node, so nothing is dropped and the answer stands
+    shared = "MATCH (p:Player {name: 'Mike James'})-[:playsPosition]->(:Position) RETURN p.name"
+    with RelateLens(graph_path, ScriptedLLM(shared)) as lens:
+        ans = lens.ask("Which players named Mike James play a position?")
+    assert ans.rows == [["Mike James"], ["Mike James"]] and ans.cypher == shared

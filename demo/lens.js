@@ -711,6 +711,40 @@ export function checkQuery(cypher, ctx, exec) {
   return uniq([...staticIssues(cypher, ctx), ...explainIssues(exec("EXPLAIN " + cypher), cypher)]);
 }
 
+// --- result-aware de-duplication (mirrors checks.dedupe_rewrite / is_pure_dedupe)
+const EXPR_KEYWORDS = new Set(["AS", "AND", "OR", "NOT", "XOR", "NULL", "TRUE", "FALSE", "IS", "IN", "CASE", "WHEN", "THEN",
+  "ELSE", "END", "STARTS", "ENDS", "WITH", "CONTAINS", "DISTINCT"]);
+const rowKey = (r) => JSON.stringify(r);
+export function dedupeRewrite(q, rows, ctx) {
+  if (rows.length < 2 || new Set(rows.map(rowKey)).size === rows.length) return null;
+  const m = maskLiterals(q);
+  if (/\bUNION\b|\bCALL\s*\{/i.test(m)) return null;
+  const rets = [...m.matchAll(/\bRETURN\b/gi)];
+  if (!rets.length) return null;
+  const kw = rets[rets.length - 1]; const start = kw.index + kw[0].length;
+  const tail = /\b(ORDER\s+BY|SKIP|LIMIT)\b/i.exec(m.slice(start));
+  const body = tail ? m.slice(start, start + tail.index) : m.slice(start);
+  if (/^\s*DISTINCT\b/i.test(body) || AGG_RE.test(body)) return null;
+  const [varLabel] = bindings(q, ctx);
+  const used = new Set();
+  for (const item of splitItems(body)) {
+    const expr = item.split(/\s+AS\s+/i)[0];
+    for (const t of expr.matchAll(/(?<![.\w$])([A-Za-z_]\w*)\b(?!\s*\()/g)) {
+      const tok = t[1];
+      if (EXPR_KEYWORDS.has(tok.toUpperCase()) || !tok.replace(/_/g, "")) continue;
+      if (!Object.hasOwn(varLabel, tok)) return null;
+      used.add(tok);
+    }
+  }
+  if (!used.size) return null;
+  return `${q.slice(0, kw.index)}WITH DISTINCT ${[...used].sort().join(", ")}\n${q.slice(kw.index)}`;
+}
+export function isPureDedupe(rows, newRows) {
+  if (!(newRows.length > 0 && newRows.length < rows.length)) return false;
+  const a = new Set(rows.map(rowKey)); const b = new Set(newRows.map(rowKey));
+  return a.size === b.size && [...a].every((k) => b.has(k));
+}
+
 export async function ask(question, ctx, exec, complete, { hints = true, maxRepairs = 2, onStep = () => {} } = {}) {
   const links = link(question, ctx);
   const grounding = [hints ? hintsText(ctx) : "", linksText(links)].filter(Boolean).join("\n");
@@ -741,10 +775,20 @@ export async function ask(question, ctx, exec, complete, { hints = true, maxRepa
     cypher = await generate(REPAIR(base, cypher, issues));
   }
   if (!result) result = exec(cypher);
-  const rows = result.error ? [] : rowsOf(result);
+  let rows = result.error ? [] : rowsOf(result);
+  const dedupeNotes = [];
+  if (!result.error && !attempts[attempts.length - 1].issues.length) {
+    const q2 = dedupeRewrite(cypher, rows, ctx);
+    const r2 = q2 ? exec(q2) : null;
+    if (r2 && !r2.error && isPureDedupe(rows, rowsOf(r2))) {
+      dedupeNotes.push(`Removed ${rows.length - rowsOf(r2).length} repeated row(s): the same nodes were reached by several paths, so the query now de-duplicates by node.`);
+      cypher = q2; result = r2; rows = rowsOf(r2);
+    }
+  }
   let details = null, notes = [];
   if (rows.length) ({ details, notes } = disambiguate(cypher, rows, ctx, exec));
   else if (!result.error) notes = explainEmpty(cypher, ctx, exec);
+  notes = [...dedupeNotes, ...notes];
   return { question, cypher, status: result.error ? "error" : rows.length ? "ok" : "empty", columns: result.columns || [],
     rows, rowDetails: details, notes, error: result.error, entities: links.entities, attempts, llmCalls: calls, llmSeconds: Math.round(seconds * 10) / 10 };
 }

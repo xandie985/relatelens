@@ -148,9 +148,19 @@ class RelateLens:
         if result is None:
             result = self.runner.run(cypher)
 
+        dedupe_notes: list[str] = []
+        if self.postcheck and result["ok"] and not attempts[-1].issues:
+            q2 = checks.dedupe_rewrite(cypher, result["rows"], self.ctx)
+            r2 = self.runner.run(q2) if q2 else None
+            if r2 and r2["ok"] and checks.is_pure_dedupe(result["rows"], r2["rows"]):
+                dedupe_notes = [f"Removed {len(result['rows']) - len(r2['rows'])} repeated row(s): the same nodes were "
+                                f"reached by several paths, so the query now de-duplicates by node."]
+                cypher, result = q2, r2
+
         unresolved = attempts[-1].issues if attempts[-1].cypher == cypher else []
         if result["ok"] and result["rows"]:
             row_details, notes = self._disambiguate(cypher, result)
+            notes = dedupe_notes + notes
         elif result["ok"] and not result["rows"]:
             row_details, notes = None, self.explain_empty(cypher)
         else:

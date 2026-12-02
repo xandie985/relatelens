@@ -85,6 +85,23 @@ test("ask repairs a wrong name and direction", async () => {
   assert.match(llm.prompts[0], /Splinter hasStudent Raphael/);
 });
 
+test("repeated rows are de-duplicated by node, shared names kept apart", async () => {
+  const q = "MATCH (p:Player)-[:playsPosition]->(pos:Position) RETURN pos.name";
+  const ans = await L.ask("Which positions do players play?", ctx, exec, scripted(q));
+  assert.deepEqual(ans.rows.map((r) => r[0]).sort(), ["point guard", "shooting guard"]);
+  assert.match(ans.cypher, /WITH DISTINCT pos/);
+  assert.equal(ans.attempts[0].cypher, q);
+  assert.match(ans.notes[0], /Removed 2 repeated row/);
+  const rows4 = [["point guard"], ["point guard"], ["shooting guard"], ["shooting guard"]];
+  assert.equal(L.dedupeRewrite(q.replace("RETURN", "RETURN DISTINCT"), rows4, ctx), null);
+  assert.equal(L.dedupeRewrite(q + ", count(p) AS n", rows4, ctx), null);
+  assert.equal(L.dedupeRewrite("MATCH (p:Player)-[r:playsFor]->(t:Team) RETURN t.name, r.start_year", rows4, ctx), null);
+  const shared = "MATCH (p:Player {name: 'Mike James'})-[:playsPosition]->(:Position) RETURN p.name";
+  const a2 = await L.ask("Which players named Mike James play a position?", ctx, exec, scripted(shared));
+  assert.equal(a2.rows.length, 2);
+  assert.equal(a2.cypher, shared);
+});
+
 test("shared names get descriptions", () => {
   const d2 = new RelateDb();
   d2.executeScript(`CREATE (a:Player {name: 'Mike James', description: 'born 1975'}), (b:Player {name: 'Mike James', description: 'born 1990'}),
