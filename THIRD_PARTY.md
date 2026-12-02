@@ -1,7 +1,7 @@
 # Third-party software, data and models
 
 RelateLens is licensed under Apache-2.0 (see [LICENSE](LICENSE)). It depends on, or was evaluated with, the following.
-Nothing below is vendored into this repository except the demo graph, which is noted.
+Nothing below is vendored into this repository except the example/demo graphs noted under Data.
 
 ## Runtime dependencies (Python)
 
@@ -19,7 +19,7 @@ Nothing below is vendored into this repository except the demo graph, which is n
 
 | Package | Used for | License |
 |---|---|---|
-| [@relate/relate-wasm](https://www.npmjs.com/package/@relate/relate-wasm) 1.1.0 | Relate compiled to WebAssembly, loaded from jsDelivr at runtime | Apache-2.0 |
+| [@relate/relate-wasm](https://www.npmjs.com/package/@relate/relate-wasm) 1.5.0 | Relate compiled to WebAssembly, loaded from jsDelivr at runtime | Apache-2.0 |
 
 ## Data
 
@@ -27,6 +27,7 @@ Nothing below is vendored into this repository except the demo graph, which is n
 |---|---|---|
 | [CypherBench](https://github.com/megagonlabs/cypherbench) | Evaluation questions, gold queries and graphs (not shipped here, except as below) | Apache-2.0 |
 | `demo/data/nba.cypher.gz` | The CypherBench NBA graph exported as a Cypher script (shipped) | Apache-2.0 (CypherBench), derived from Wikidata |
+| `examples/nba.rl`, `examples/flight_accident.rl` | The CypherBench NBA and flight-accident graphs as Relate single-file stores (shipped) | Apache-2.0 (CypherBench), derived from Wikidata |
 | [Wikidata](https://www.wikidata.org) | Source of the CypherBench graphs | CC0-1.0 |
 
 `eval/results/*.jsonl` contain CypherBench question text and the queries our pipeline generated for them.

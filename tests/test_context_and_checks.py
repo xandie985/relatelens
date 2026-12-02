@@ -25,10 +25,47 @@ def test_grounding_facts(ctx):
     assert "Splinter hasStudent Raphael" in hints and "Names are NOT unique" in hints
 
 
+def test_temporal_interval_hint_when_start_end_present(tmp_path):
+    import relate
+    from relatelens import GraphContext
+
+    p = str(tmp_path / "t.rl")
+    db = relate.connect(p)
+    db.execute("CREATE (a:Person {name: 'A'})-[:worksAt {start_year: 2020, end_year: 2022}]->(c:Org {name: 'C'})")
+    db.commit()
+    db.close()
+    c = GraphContext.from_db(p)
+    assert "Temporal intervals on :worksAt (start_year, end_year)" in c.hints_text()
+
+
 def test_linking(ctx):
     links = link("Which players played for the Chicago Bulls as a point guard?", ctx)
     assert ("Chicago Bulls", "Team") in links.entities
     assert ("point guard", "Position") in links.entities
+
+
+def test_partial_name_overlinking_guard():
+    from relatelens import GraphContext
+
+    big_ctx = GraphContext(
+        path=":memory:",
+        node_props={"Character": {"name": "str"}},
+        rel_props={},
+        rel_pairs={},
+        names_by_label={"Character": ["Raphael", "Splinter", "Shredder"] + [f"Char{i}" for i in range(60)]},
+    )
+    # 'Raphael' followed by an unmatched capitalized surname ('Sanzio') should not over-link 'Raphael'
+    links = link("Which characters were created by Raphael Sanzio?", big_ctx)
+    assert ("Raphael", "Character") not in links.entities
+    # Sentence-initial question word 'Do' must NOT suppress 'Splinter'
+    links2 = link("Do Splinter and Shredder fight?", big_ctx)
+    assert ("Splinter", "Character") in links2.entities and ("Shredder", "Character") in links2.entities
+
+
+def test_fuzzy_linking(ctx):
+    links = link("How tall is Micheal Jordan on the Chicago Bull?", ctx)
+    assert ("Michael Jordan", "Player") in links.entities
+    assert ("Chicago Bulls", "Team") in links.entities
 
 
 def test_schema_issues(ctx):
@@ -39,6 +76,8 @@ def test_schema_issues(ctx):
     assert any("Direction reversed" in i for i in
                checks.schema_issues("MATCH (t:Team)-[:playsFor]->(p:Player) RETURN p", ctx))
     assert any("Property shoe_size" in i for i in checks.schema_issues("MATCH (p:Player) RETURN p.shoe_size", ctx))
+    assert any("whole node p" in i for i in
+               checks.schema_issues("MATCH (p:Player)-[:playsFor]->(t:Team) RETURN p", ctx))
 
 
 def test_value_issues_suggest_real_names(ctx):
@@ -51,9 +90,32 @@ def test_value_issues_suggest_real_names(ctx):
 def test_cross_match():
     bad = "MATCH (:Player)-[:playsFor]->(t:Team {name: 'X'}) MATCH (:Player)-[:playsPosition]->(p:Position) RETURN p.name"
     good = "MATCH (pl:Player)-[:playsFor]->(t:Team {name: 'X'}) MATCH (pl)-[:playsPosition]->(p:Position) RETURN p.name"
+    anchored_cmp = "MATCH (a:Player {name: 'Michael Jordan'}) MATCH (b:Player {name: 'Scottie Pippen'}) RETURN a.height_cm - b.height_cm"
     assert checks.cross_match_issues(bad)
     assert checks.cross_match_issues(good) == []
-    assert checks.cross_match_issues("MATCH (p:Player) WITH p MATCH (p)-[:playsFor]->(t) RETURN t") == []
+    assert checks.cross_match_issues(anchored_cmp) == []
+    assert checks.cross_match_issues("MATCH (p:Player) WITH p MATCH (p)-[:playsFor]->(t) RETURN t.name") == []
+
+
+def test_explain_empty_two_phase(graph_path, ctx):
+    from relatelens.runner import Runner
+
+    with Runner(graph_path) as run:
+        # Phase 1: hop 2 empties it (Michael Jordan plays shooting guard, not point guard)
+        q_topo = ("MATCH (p:Player {name: 'Michael Jordan'})-[:playsFor]->(t:Team)"
+                  "-[:playsPosition]->(pos:Position) RETURN pos.name")
+        notes_topo = checks.explain_empty(q_topo, ctx, run.run)
+        assert any("Empty at hop 2" in n for n in notes_topo)
+
+        # Phase 2: filter conjunct causes empty result
+        q_filter = "MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) WHERE p.height_cm > 250 RETURN p.name"
+        notes_filter = checks.explain_empty(q_filter, ctx, run.run)
+        assert any("WHERE p.height_cm > 250 matched 0 rows" in n for n in notes_filter)
+
+        # Phase 2 likely_empty: each conjunct > 0 individually, conjunction == 0
+        q_likely = "MATCH (p:Player) WHERE p.handedness = 'left' AND p.height_cm > 190 RETURN p.name"
+        notes_likely = checks.explain_empty(q_likely, ctx, run.run)
+        assert any("Likely empty:" in n for n in notes_likely)
 
 
 def test_name_grouping_is_data_aware(ctx):
@@ -80,3 +142,37 @@ def test_temporal_accessor_warning_is_ignored():
     assert checks.explain_issues(year, "MATCH (n) WHERE n.date.year = 1988 RETURN n") == []
     shoe = {"ok": True, "notifications": [{"gql_status": "01N52", "description": "The property key `shoe` does not exist in this database."}]}
     assert checks.explain_issues(shoe, "MATCH (n) RETURN n.shoe")
+
+
+def test_role_direction_and_pinned_count_checks(ctx):
+    assert checks.role_direction_issues(
+        "MATCH (killer:Character)-[:killedBy]->(victim:Character) RETURN killer.name", ctx
+    )
+    assert checks.role_direction_issues(
+        "MATCH (student:Character)-[:hasStudent]->(teacher:Character) RETURN student.name", ctx
+    )
+    assert checks.role_direction_issues(
+        "MATCH (victim:Character)-[:killedBy]->(killer:Character) RETURN killer.name", ctx
+    ) == []
+    assert checks.pinned_count_issues(
+        "MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) WITH p, count(DISTINCT t) AS n RETURN p.name, n",
+        ctx,
+    )
+    assert checks.pinned_count_issues(
+        "MATCH (p:Player)-[:playsFor]->(t:Team) WHERE t.name IN ['Chicago Bulls', 'New York Knicks'] "
+        "WITH p, count(DISTINCT t) AS n RETURN p.name, n",
+        ctx,
+    ) == []
+
+
+def test_pinned_count_only_flags_counts_that_are_always_one(ctx):
+    """count(t) over rows of a pinned t is a real count (381 Bulls players); only DISTINCT or per-other-node groups are 1."""
+    bulls = "MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) "
+    for ok in (bulls + "RETURN count(t)",
+               bulls + "RETURN t.name, count(t) AS players",
+               "MATCH (p:Player)-[:playsFor]->(t:Team) WHERE t.name = 'Chicago Bulls' RETURN count(t)"):
+        assert checks.pinned_count_issues(ok, ctx) == [], ok
+    for bad in (bulls + "RETURN count(DISTINCT t)",
+                bulls + "RETURN p.name, count(t) AS n",
+                "MATCH (p:Player)-[:playsFor]->(t:Team) WHERE t.name = 'Chicago Bulls' WITH p, count(t) AS n RETURN p.name, n"):
+        assert checks.pinned_count_issues(bad, ctx), bad

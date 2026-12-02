@@ -8,7 +8,7 @@ python3 -m http.server 8765     # from this folder, then open http://localhost:8
 ```
 
 - `index.html`, `style.css`, `app.js`: the page
-- `worker.js`: loads `@relate/relate-wasm` 1.1.0 (from jsDelivr) and the graph, answers `ask` and `check` messages
+- `worker.js`: loads `@relate/relate-wasm` 1.5.0 (from jsDelivr) and the graph, answers `ask` and `check` messages
 - `lens.js`: the pipeline; `test/lens.test.mjs`: offline tests (`npm install && npm test`)
 - `data/nba.cypher.gz`: the graph as a Cypher script, made with `scripts/export_cypher.py`
 

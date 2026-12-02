@@ -5,7 +5,7 @@
     python scripts/build_example.py out.rl
 
 Reads `demo/data/nba.cypher.gz` (a Cypher export of the graph, one statement per line) and runs it into a new
-database. Takes a few seconds; the .rl file is git-ignored.
+database. Takes a few seconds. The repository already ships the result (examples/nba.rl); use --force to rebuild it.
 """
 from __future__ import annotations
 

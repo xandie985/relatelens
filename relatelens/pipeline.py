@@ -18,7 +18,7 @@ Graph schema:
 {grounding}
 Question: {question}
 
-Write one read-only Cypher query that answers the question. Return only the query, no explanation."""
+Write one read-only Cypher query that answers the question. Return only the query, no explanation. Return only the properties or values asked for (e.g. n.name rather than the bare node n, and no extra columns)."""
 
 REPAIR = """{base}
 
@@ -108,6 +108,10 @@ class RelateLens:
         issues = checks.static_issues(cypher, self.ctx) + checks.explain_issues(self.runner.explain(cypher), cypher)
         return list(dict.fromkeys(issues))
 
+    def explain_empty(self, cypher: str) -> list[str]:
+        """Diagnose why a valid query returns 0 rows via two-phase COUNT {} bisection."""
+        return checks.explain_empty(cypher, self.ctx, self.runner.run)
+
     def ask(self, question: str) -> Answer:
         links = link(question, self.ctx) if self.linking else Links([], [])
         base = self.prompt(question, links)
@@ -145,7 +149,12 @@ class RelateLens:
             result = self.runner.run(cypher)
 
         unresolved = attempts[-1].issues if attempts[-1].cypher == cypher else []
-        row_details, notes = (self._disambiguate(cypher, result) if result["ok"] and result["rows"] else (None, []))
+        if result["ok"] and result["rows"]:
+            row_details, notes = self._disambiguate(cypher, result)
+        elif result["ok"] and not result["rows"]:
+            row_details, notes = None, self.explain_empty(cypher)
+        else:
+            row_details, notes = None, []
         if result["ok"]:
             status = "ok" if result["rows"] else "empty"
         else:

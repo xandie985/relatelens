@@ -23,6 +23,43 @@ const EXAMPLES = [
   "Which players named Mike James played for which teams?",
   "Which awards did Kareem Abdul-Jabbar receive?",
 ];
+
+const REPLAYS = {
+  "Which teams did Michael Jordan play for?": [
+    "MATCH (t:Team)-[:playsFor]->(p:Player {name: 'Michael Jordon'}) RETURN t.name",
+    "MATCH (p:Player {name: 'Michael Jordan'})-[:playsFor]->(t:Team) RETURN DISTINCT t.name",
+  ],
+  "Who coached the team whose home venue is Madison Square Garden?": [
+    "MATCH (t:Team)-[:hasHomeVenue]->(v:Venue {name: 'Madison Square Garden'}) RETURN DISTINCT t.name, t.head_coach",
+  ],
+  "How many players were drafted by the Chicago Bulls?": [
+    "MATCH (p:Player)-[:draftedBy]->(t:Team {name: 'Chicago Bulls'}) RETURN count(DISTINCT p) AS players_drafted",
+  ],
+  "Which players named Mike James played for which teams?": [
+    "MATCH (p:Player {name: 'Mike James'})-[:playsFor]->(t:Team) RETURN p.name, count(DISTINCT t) AS teams",
+    "MATCH (p:Player {name: 'Mike James'})-[:playsFor]->(t:Team) RETURN p.name, t.name ORDER BY t.name",
+  ],
+  "Which awards did Kareem Abdul-Jabbar receive?": [
+    "MATCH (p:Player {name: 'Kareem Abdul-Jabbar'})-[:receivesAward]->(a:Award) RETURN DISTINCT a.name",
+  ],
+};
+
+const CHECK_EXAMPLES = [
+  ["Reversed edge + typo", "MATCH (t:Team)-[:playsFor]->(p:Player {name: 'Michael Jordon'}) RETURN t.name"],
+  ["Unknown prop + bad enum", "MATCH (p:Player) WHERE p.handedness = 'ambidextrous' RETURN p.shoe_size"],
+  ["Disconnected MATCH", "MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) MATCH (p2:Player)-[:playsPosition]->(pos:Position) RETURN pos.name"],
+  ["Bare node RETURN", "MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) RETURN p"],
+  ["Zero-row bisection", "MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) WHERE p.height_cm > 210 AND p.mass_kg < 90 RETURN p.name"],
+];
+
+// Base URLs only: pick the model your account has. Hosted providers must allow browser (CORS) requests.
+const ENDPOINT_PRESETS = [
+  ["llama.cpp (local)", "http://localhost:8080/v1", "local"],
+  ["Ollama (local)", "http://localhost:11434/v1", ""],
+  ["OpenAI", "https://api.openai.com/v1", ""],
+  ["Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", ""],
+  ["OpenRouter", "https://openrouter.ai/api/v1", ""],
+];
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) k === "class" ? (n.className = v) : (n[k] = v);
@@ -44,7 +81,8 @@ const rowsOf = (env) => (env.rows || []).map((r) => (env.columns || Object.keys(
 const issueList = (issues) => el("ul", { class: "issues" }, ...issues.map((i) => el("li", {}, i)));
 
 // --- settings persist per browser (best effort)
-const SETTINGS = ["base-url", "model", "api-key"];
+const SETTINGS = ["base-url", "model"];  // never the API key
+try { localStorage.removeItem("relatelens:api-key"); } catch {}  // saved by earlier versions
 for (const k of SETTINGS) {
   try { const v = localStorage.getItem("relatelens:" + k); if (v) $(k).value = v; } catch {}
   $(k).addEventListener("change", () => { try { localStorage.setItem("relatelens:" + k, $(k).value); } catch {} });
@@ -55,6 +93,27 @@ for (const q of EXAMPLES) {
   b.addEventListener("click", () => { $("question").value = q; $("ask-form").requestSubmit(); });
   $("examples").append(b);
 }
+for (const [label, cypher] of CHECK_EXAMPLES) {
+  const b = el("button", { type: "button", class: "chip", disabled: true }, label);
+  b.addEventListener("click", () => { $("cypher").value = cypher; $("check-form").requestSubmit(); });
+  $("check-examples").append(b);
+}
+for (const [label, url, mdl] of ENDPOINT_PRESETS) {
+  const b = el("button", { type: "button", class: "chip", disabled: true }, label);
+  b.addEventListener("click", () => {
+    $("base-url").value = url;
+    if (mdl) $("model").value = mdl; else { $("model").value = ""; $("model").placeholder = "model name"; $("model").focus(); }
+    try { localStorage.setItem("relatelens:base-url", url); localStorage.setItem("relatelens:model", $("model").value); } catch {}
+  });
+  $("endpoint-presets").append(b);
+}
+const syncBadge = () => {
+  const q = $("question").value.trim();
+  const useReplay = $("replay-mode").checked && (!q || Object.hasOwn(REPLAYS, q));
+  $("ask-mode-badge").textContent = useReplay ? "Replay + live WASM checks" : "Live LLM + WASM checks";
+};
+$("replay-mode").addEventListener("change", syncBadge);
+$("question").addEventListener("input", syncBadge);
 
 function setReady(ready) {
   for (const b of document.querySelectorAll("button")) b.disabled = !ready;
@@ -105,11 +164,12 @@ $("ask-form").addEventListener("submit", async (ev) => {
   };
   try {
     const llm = { baseUrl: $("base-url").value.trim(), model: $("model").value.trim(), apiKey: $("api-key").value || undefined };
-    const a = await call({ type: "ask", question, llm, hints: $("hints").checked }, onStep);
+    const replayReplies = $("replay-mode").checked && Object.hasOwn(REPLAYS, question) ? REPLAYS[question] : undefined;
+    const a = await call({ type: "ask", question, llm, replayReplies, hints: $("hints").checked }, onStep);
     busy.remove();
     $("answer").hidden = false;
     const label = { ok: ["ok", "answered"], empty: ["warn", "no rows"], error: ["bad", "error"] }[a.status];
-    $("answer-meta").replaceChildren(`${a.rows.length} row${a.rows.length === 1 ? "" : "s"}, ${a.llmCalls} model call${a.llmCalls > 1 ? "s" : ""}, ${a.llmSeconds} s`,
+    $("answer-meta").replaceChildren(`${a.rows.length} row${a.rows.length === 1 ? "" : "s"}, ${a.replayed ? "replayed LLM + live WASM" : `${a.llmCalls} model call${a.llmCalls > 1 ? "s" : ""}, ${a.llmSeconds} s`}`,
       el("span", { class: "pill " + label[0] }, label[1]),
       ...(a.attempts.length > 1 ? [el("span", { class: "pill ok" }, "repaired")] : []));
     $("answer-cypher").textContent = a.cypher;
@@ -120,7 +180,7 @@ $("ask-form").addEventListener("submit", async (ev) => {
       rows = rows.map((r, k) => r.flatMap((c, i) => idx.includes(i) ? [c, a.rowDetails[k][i] ?? ""] : [c]));
     }
     $("answer-table").replaceChildren(a.error ? el("div", { class: "error-box" }, a.error) : table(cols, rows),
-      ...(a.notes || []).map((t) => el("p", { class: "muted small", style: "padding: 0 12px" }, t)));
+      ...(a.notes || []).map((t) => el("p", { class: "muted small", style: "padding: 6px 12px; margin: 0" }, t)));
   } catch (e) {
     busy.remove();
     steps.append(el("li", { class: "bad" }, el("div", { class: "error-box" },
@@ -136,7 +196,7 @@ $("check-form").addEventListener("submit", async (ev) => {
   setReady(false);
   const out = $("check-out");
   try {
-    const { issues, result } = await call({ type: "check", cypher: $("cypher").value });
+    const { issues, result, emptyNotes } = await call({ type: "check", cypher: $("cypher").value });
     const kids = [];
     if (issues.length) {
       kids.push(el("p", {}, el("span", { class: "pill warn", style: "margin-left:0" }, `${issues.length} issue${issues.length > 1 ? "s" : ""}`), " found before running. Not executed."), issueList(issues));
@@ -145,6 +205,7 @@ $("check-form").addEventListener("submit", async (ev) => {
     } else {
       kids.push(el("p", {}, el("span", { class: "pill ok", style: "margin-left:0" }, "passed checks"), ` ${result.rows.length} row${result.rows.length === 1 ? "" : "s"}.`),
         el("div", { class: "table-wrap" }, table(result.columns, rowsOf(result))));
+      if (emptyNotes?.length) kids.push(issueList(emptyNotes));
     }
     out.replaceChildren(...kids);
   } catch (e) {

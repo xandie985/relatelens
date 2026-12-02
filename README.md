@@ -31,6 +31,10 @@ relatelens check examples/nba.rl "MATCH (t:Team)-[:playsFor]->(p:Player) RETURN 
 relatelens check examples/nba.rl "MATCH (p:Player {name: 'Micheal Jordan'}) RETURN p.height_cm"
 # - No :Player node is named 'Micheal Jordan'. Closest existing names: ['Michael Jordan', ...]
 
+# 2b. Diagnose why a valid query returns 0 rows (two-phase COUNT {} bisection)
+relatelens explain-empty examples/nba.rl "MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) WHERE p.height_cm > 210 AND p.mass_kg < 90 RETURN p.name"
+# - Likely empty: pattern matches 381 row(s) and each condition matches individually [p.height_cm > 210 (50), p.mass_kg < 90 (128)], but no result satisfies all conditions together.
+
 # 3. Ask a question, using any OpenAI-compatible endpoint (llama.cpp, Ollama, vLLM, hosted)
 export RELATELENS_BASE_URL=http://localhost:8080/v1 RELATELENS_MODEL=qwen
 relatelens ask examples/nba.rl "What are the names of the players the Chicago Bulls drafted in 1984?"
@@ -59,10 +63,11 @@ As an MCP server for coding agents and other MCP clients (`uv pip install -e ".[
 |---|---|
 | `schema` | Schema plus grounding hints (example edges, non-unique names) |
 | `check` | Pre-execution issues for a Cypher query, e.g. `No :Player node is named 'Micheal Jordan'. Closest existing names: ['Michael Jordan', …]` |
-| `run` | Check, then execute if clean (or always, with `force`); also reports result-level problems |
+| `run` | Check, then execute if clean (or always, with `force`); also reports result-level problems and zero-row diagnosis |
+| `explain_empty` | Two-phase `COUNT {}` bisection diagnosing which `MATCH` hop or `WHERE` filter caused a 0-row result |
 | `ask` | Plain-English question → checked, repaired Cypher and its rows (`evidence=true` adds the evidence subgraph) |
 
-All tools are read-only.
+All tools are read-only. See [`SKILL.md`](SKILL.md) for coding-agent setup.
 
 Tests (offline, on a small built-in graph): `pytest`. The browser demo has its own: `cd demo && npm ci && npm test`.
 
@@ -77,8 +82,8 @@ runs in a web worker.
 cd demo && python3 -m http.server 8765    # then open http://localhost:8765
 ```
 
-- **Check your own Cypher** needs no model at all.
-- **Ask** talks to any OpenAI-compatible endpoint that allows browser requests (CORS), such as a local llama.cpp server.
+- **Check your own Cypher** needs no model at all (includes clickable bug presets and zero-row `COUNT {}` bisection).
+- **Ask** includes instant replay presets (recorded model replies verified live in `@relate/relate-wasm` with zero setup) or talks to any OpenAI-compatible endpoint that allows browser requests (CORS), such as a local llama.cpp server.
 
 On the NBA test questions, the JavaScript checks agree with the Python ones (same verdict on all 32 model-written queries
 we compared) and flag none of the 270 gold queries.

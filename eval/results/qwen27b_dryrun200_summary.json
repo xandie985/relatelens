@@ -1,0 +1,63 @@
+{
+  "n_questions": 200,
+  "arms": {
+    "baseline": {
+      "ex": 65.0,
+      "ex_lenient": 68.0,
+      "per_domain": {
+        "fictional_character": 57.1,
+        "flight_accident": 80.0,
+        "nba": 65.6
+      },
+      "status": {
+        "ok": 169,
+        "empty": 27,
+        "error": 4
+      },
+      "repaired": 0,
+      "llm_calls": 200,
+      "tokens_in": 82637,
+      "llm_seconds": 2037.1
+    },
+    "full": {
+      "ex": 84.5,
+      "ex_lenient": 85.5,
+      "per_domain": {
+        "fictional_character": 73.6,
+        "flight_accident": 97.8,
+        "nba": 90.6
+      },
+      "status": {
+        "ok": 196,
+        "empty": 3,
+        "error": 1
+      },
+      "repaired": 30,
+      "llm_calls": 232,
+      "tokens_in": 258186,
+      "llm_seconds": 2770.1,
+      "vs_baseline": {
+        "gain_pts": 19.5,
+        "only_this": 43,
+        "only_baseline": 4,
+        "mcnemar_p": 2.78e-09
+      }
+    }
+  },
+  "tag": "qwen27b_dryrun200",
+  "domains": [
+    "flight_accident",
+    "nba",
+    "fictional_character"
+  ],
+  "sample": 200,
+  "seed": 42,
+  "status_info": {
+    "status": "COMPLETED",
+    "complete_questions": 200,
+    "target_questions": 200,
+    "is_complete": true,
+    "updated_at": "2026-11-23T01:27:07Z",
+    "git_commit": "cb80748+dirty"
+  }
+}

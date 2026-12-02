@@ -2,7 +2,7 @@
 // so the page never blocks while the graph loads or a query runs.
 import * as L from "./lens.js";
 
-const WASM = "https://cdn.jsdelivr.net/npm/@relate/relate-wasm@1.1.0/relate.js";
+const WASM = "https://cdn.jsdelivr.net/npm/@relate/relate-wasm@1.5.0/relate.js";
 let db, ctx, exec;
 
 async function load(dataUrl) {
@@ -32,13 +32,21 @@ self.onmessage = async ({ data: msg }) => {
     if (msg.type === "check") {
       const issues = L.checkQuery(msg.cypher, ctx, exec);
       const result = issues.length && !msg.force ? null : exec(msg.cypher);
-      return reply({ ok: true, result: { issues, result } });
+      const emptyNotes = result && !result.error && !(result.rows?.length) ? L.explainEmpty(msg.cypher, ctx, exec) : [];
+      return reply({ ok: true, result: { issues, result, emptyNotes } });
     }
     if (msg.type === "ask") {
-      const complete = L.openAICompat(msg.llm);
+      let complete;
+      if (Array.isArray(msg.replayReplies) && msg.replayReplies.length) {
+        const queue = [...msg.replayReplies];
+        complete = async () => queue.shift() ?? "";
+      } else {
+        complete = L.openAICompat(msg.llm);
+      }
       const answer = await L.ask(msg.question, ctx, exec, complete, {
         hints: msg.hints !== false, onStep: (step) => self.postMessage({ id: msg.id, step }),
       });
+      if (Array.isArray(msg.replayReplies)) answer.replayed = true;
       return reply({ ok: true, result: answer });
     }
     throw new Error(`Unknown message ${msg.type}`);

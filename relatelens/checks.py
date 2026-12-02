@@ -36,6 +36,17 @@ def _clauses(q: str) -> list[tuple[str, str]]:
     return [(re.sub(r"\s+", " ", k.upper()), t) for k, t in zip(parts[1::2], parts[2::2])]
 
 
+def _raw_clauses(q: str) -> list[tuple[str, str]]:
+    """Clause split preserving original property maps and string literals."""
+    masked = _mask_literals(q)
+    ms = list(_CLAUSES.finditer(masked))
+    out: list[tuple[str, str]] = []
+    for i, m in enumerate(ms):
+        end = ms[i + 1].start() if i + 1 < len(ms) else len(q)
+        out.append((re.sub(r"\s+", " ", m.group(1).upper()), q[m.end():end]))
+    return out
+
+
 def _split_items(text: str) -> list[str]:
     items, depth, cur = [], 0, ""
     for ch in text:
@@ -105,6 +116,37 @@ def schema_issues(q: str, ctx: GraphContext) -> list[str]:
             allowed = set(ctx.rel_props[var_rel[v]])
             if p not in allowed:
                 issues.append(f"Property {p} does not exist on :{var_rel[v]}. Valid: {sorted(allowed) or 'none'}")
+    issues.extend(return_issues(q, ctx))
+    return issues
+
+
+def return_issues(q: str, ctx: GraphContext) -> list[str]:
+    """Flag bare node variables returned directly in the final RETURN when the label has a `name` property."""
+    masked = _mask_literals(q)
+    starts = [x.end() for x in re.finditer(r"\bRETURN\b", masked, re.I)]
+    if not starts:
+        return []
+    start = starts[-1]
+    tail = re.search(r"\b(ORDER\s+BY|SKIP|LIMIT|UNION)\b", masked[start:], re.I)
+    end = start + tail.start() if tail else len(q)
+    seg = re.sub(r"^\s*DISTINCT\b", "", masked[start:end], flags=re.I)
+    var_label, _ = bindings(q, ctx)
+    # Remove any variable name shadowed by a non-identity `WITH <expr> AS v` alias
+    for k, text in _clauses(q[:start]):
+        if k == "WITH":
+            for m in re.finditer(r"([^,]+?)\s+AS\s+([A-Za-z_]\w*)\b", text, re.I):
+                if m.group(1).strip() != m.group(2):
+                    var_label.pop(m.group(2), None)
+    issues = []
+    for item in _split_items(seg):
+        m = re.fullmatch(r"([A-Za-z_]\w*)(?:\s+AS\s+\w+)?", item.strip(), re.I)
+        if m:
+            v = m.group(1)
+            lab = var_label.get(v)
+            if lab and "name" in ctx.node_props.get(lab, {}):
+                issues.append(
+                    f"RETURN returns the whole node {v} (:{lab}); return a property such as {v}.name instead."
+                )
     return issues
 
 
@@ -134,6 +176,10 @@ def value_issues(q: str, ctx: GraphContext) -> list[str]:
     return issues
 
 
+def _is_anchored_text(text: str) -> bool:
+    return bool(re.search(r"\{[^}]*\bname\s*:|\b[A-Za-z_]\w*\.name\s*=", text))
+
+
 def cross_match_issues(q: str) -> list[str]:
     """A MATCH clause sharing no variable with what is in scope: a cross product Relate does not warn about."""
     if re.search(r"\bUNION\b|\bCALL\s*\{", q, re.I):
@@ -141,15 +187,22 @@ def cross_match_issues(q: str) -> list[str]:
     bound: set[str] = set()
     issues = []
     n_match = 0
-    for k, text in _clauses(q):
+    raw = _raw_clauses(q)
+    anchored_so_far = True
+    for idx, (k, orig_text) in enumerate(raw):
+        raw_text = _mask_literals(orig_text)
+        text = _strip_maps(raw_text)
         if k in ("MATCH", "OPTIONAL MATCH"):
             n_match += 1
+            where_txt = _mask_literals(raw[idx + 1][1]) if idx + 1 < len(raw) and raw[idx + 1][0] == "WHERE" else ""
+            this_anchored = _is_anchored_text(raw_text + " " + where_txt)
             vs = (set(re.findall(r"\(\s*([A-Za-z_]\w*)", text)) | set(re.findall(r"\[\s*([A-Za-z_]\w*)", text))
                   | set(re.findall(r"\b([A-Za-z_]\w*)\s*=\s*\(", text)))
-            if n_match > 1 and not (vs & bound):
+            if n_match > 1 and not (vs & bound) and not (anchored_so_far and this_anchored):
                 issues.append(f"{k} clause #{n_match} shares no variable with the earlier part of the query, so it pairs "
                               f"every earlier row with every row it finds (a cross product). Reuse an earlier variable "
                               f"to connect the patterns.")
+            anchored_so_far = anchored_so_far and this_anchored
             bound |= vs
         elif k == "WITH":
             t = re.sub(r"^\s*DISTINCT\b", "", text, flags=re.I).strip()
@@ -243,8 +296,93 @@ def _temporal_accessor(n: dict) -> bool:
     return n.get("gql_status") == "01N52" and bool(m) and m.group(1).lower() in TEMPORAL_FIELDS
 
 
+def _var_tokens(name: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", name).lower()))
+
+
+def role_direction_issues(q: str, ctx: GraphContext) -> list[str]:
+    """Static check for role-arrow contradictions on directed same-label edges, e.g. `(killer)-[:killedBy]->(victim)`."""
+    body = _strip(q)
+    var_label, _ = bindings(q, ctx)
+    issues: list[str] = []
+    for m in _REL_PATTERN.finditer(body):
+        lv, ll, back, rt, fwd, rv, rl = m.groups()
+        if not lv or not rv or not rt or "|" in rt or bool(back) == bool(fwd):
+            continue
+        ll = ll or var_label.get(lv)
+        rl = rl or var_label.get(rv)
+        if not ll or ll != rl or (ll, ll) not in ctx.rel_pairs.get(rt, set()):
+            continue
+        subj_var, obj_var = (lv, rv) if fwd else (rv, lv)
+        stoks, otoks = _var_tokens(subj_var), _var_tokens(obj_var)
+        bad = False
+        m_has = re.fullmatch(r"has([A-Z]\w*)", rt)
+        if m_has:
+            role = m_has.group(1).lower()
+            bad = (
+                (role in stoks and role not in otoks)
+                or (role in ("father", "mother", "parent") and bool(otoks & {"child", "children", "son", "daughter", "kid"}))
+                or (role == "student" and bool(otoks & {"teacher", "teachers", "master", "mentor"}))
+            )
+        elif re.fullmatch(r"\w+?By", rt):
+            bad = bool(stoks & {"killer", "killers", "murderer", "assassin"}) or bool(otoks & {"victim", "victims"})
+        if bad:
+            ex = next((f" For example, ({a})-[:{rt}]->({b}) means: {a} {rt} {b}."
+                       for sl, a, ol, b in ctx.edge_examples.get(rt, []) if sl == ol == ll), "")
+            issues.append(
+                f"Role/direction contradiction on :{rt}: ({subj_var})-[:{rt}]->({obj_var}) puts the wrong role on "
+                f"the arrow; (:{ll})-[:{rt}]->(:{ll}) reads 'subject {rt} object'.{ex}"
+            )
+    return issues
+
+
+def pinned_count_issues(q: str, ctx: GraphContext) -> list[str]:
+    """Flag count([DISTINCT] v) when `v` is pinned to a single exact `name` literal (always yields 1)."""
+    masked = _mask_literals(q)
+    if re.search(r"\bUNION\b|\bCALL\s*\{", masked, re.I):
+        return []
+    var_label, _ = bindings(q, ctx)
+    pinned: set[str] = set()
+    for m in re.finditer(r"\(\s*([A-Za-z_]\w*)\s*(?::\s*\w+)?\s*\{[^}]*\bname\s*:", masked):
+        pinned.add(m.group(1))
+    for k, txt in _raw_clauses(q):
+        if k == "WHERE":
+            tm = _mask_literals(txt)
+            if re.search(r"\bOR\b", tm, re.I):
+                continue
+            for m in re.finditer(r"\b([A-Za-z_]\w*)\.name\s*=", tm):
+                pinned.add(m.group(1))
+    issues: list[str] = []
+    flagged: set[str] = set()
+    for k, txt in _raw_clauses(q):
+        if k not in ("WITH", "RETURN"):
+            continue
+        items = _split_items(re.sub(r"^\s*DISTINCT\b", "", _mask_literals(txt), flags=re.I))
+        for v in sorted(pinned - flagged):
+            lab = var_label.get(v)
+            hit = next((m for it in items
+                        for m in [re.search(rf"\bcount\s*\(\s*(DISTINCT\s+)?{re.escape(v)}\s*\)", it, re.I)] if m), None)
+            if not lab or not hit:
+                continue
+            # count(v) without DISTINCT counts rows (paths), which is meaningful unless the rows are grouped per
+            # another node: then each group holds that node's edges to the one pinned v, i.e. 1.
+            grouped_by_other = any(
+                not _AGG.search(it)
+                and set(re.findall(r"\b([A-Za-z_]\w*)\b", re.split(r"\s+AS\s+", it, flags=re.I)[0])) & (set(var_label) - {v})
+                for it in items
+            )
+            if hit.group(1) or grouped_by_other:
+                flagged.add(v)
+                issues.append(
+                    f"Variable {v} is filtered to a single name and then counted with count(... {v}), which is always 1. "
+                    f"Keep the filter on one variable and count related :{lab} nodes with a separate OPTIONAL MATCH variable."
+                )
+    return issues
+
+
 def static_issues(q: str, ctx: GraphContext) -> list[str]:
-    issues = schema_issues(q, ctx) + value_issues(q, ctx) + cross_match_issues(q)
+    issues = (schema_issues(q, ctx) + role_direction_issues(q, ctx) + pinned_count_issues(q, ctx)
+              + value_issues(q, ctx) + cross_match_issues(q))
     return list(dict.fromkeys(issues))
 
 
@@ -294,3 +432,152 @@ def direction_issues(q: str, rows: list[list], ctx: GraphContext, run) -> list[s
             issues.append(f"The query returns no rows, but with :{rt} reversed it returns {len(r['rows'])}. "
                           f"(:{lab})-[:{rt}]->(:{lab}) reads 'subject {rt} object'; check which side is which.{ex}")
     return issues
+
+
+def _split_and(where_text: str) -> list[str]:
+    """Split a WHERE predicate by top-level AND (ignoring string literals and brackets)."""
+    masked = _mask_literals(where_text)
+    depth = 0
+    cuts = [0]
+    i = 0
+    n = len(masked)
+    while i < n:
+        ch = masked[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif depth == 0 and masked[i:i + 3].upper() == "AND":
+            prev_ok = i == 0 or not (masked[i - 1].isalnum() or masked[i - 1] == "_")
+            next_ok = i + 3 == n or not (masked[i + 3].isalnum() or masked[i + 3] == "_")
+            if prev_ok and next_ok:
+                cuts.append(i)
+                cuts.append(i + 3)
+                i += 3
+                continue
+        i += 1
+    cuts.append(len(where_text))
+    return [where_text[a:b].strip() for a, b in zip(cuts[0::2], cuts[1::2]) if where_text[a:b].strip()]
+
+
+def _hop_prefixes(seg: str) -> list[str]:
+    """Growing 1-hop, 2-hop, ... prefixes of a single path pattern `(a)-[r1]->(b)-[r2]->(c)`."""
+    masked = _mask_literals(seg)
+    node_ends: list[int] = []
+    i = 0
+    n = len(masked)
+    paren = 0
+    bracket = 0
+    brace = 0
+    while i < n:
+        ch = masked[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+            if paren == 0 and bracket == 0 and brace == 0:
+                node_ends.append(i + 1)
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+        i += 1
+    if len(node_ends) <= 2:
+        return []
+    return [seg[:end].strip() for end in node_ends[1:]]
+
+
+def explain_empty(q: str, ctx: GraphContext, run) -> list[str]:
+    """Two-phase zero-row diagnosis via COUNT {} subqueries:
+    Phase 1 checks MATCH topology (and growing hop prefixes); Phase 2 checks individual WHERE predicates."""
+    masked = _mask_literals(q)
+    if re.search(r"\bUNION\b|\bCALL\s*\{", masked, re.I):
+        return []
+    ret = re.search(r"\bRETURN\b", masked, re.I)
+    if not ret:
+        return []
+    body = q[:ret.start()].strip()
+    body_masked = masked[:ret.start()]
+    clauses_m = list(_CLAUSES.finditer(body_masked))
+    if not clauses_m:
+        return []
+
+    last_kw = re.sub(r"\s+", " ", clauses_m[-1].group(1).upper())
+    if last_kw == "WHERE":
+        match_part = body[:clauses_m[-1].start()].strip()
+        where_part = body[clauses_m[-1].end():].strip()
+    else:
+        match_part = body
+        where_part = ""
+
+    def count_of(sub: str) -> int | None:
+        r = run(f"RETURN COUNT {{ {sub} }} AS c")
+        if r.get("ok") and r.get("rows"):
+            return int(r["rows"][0][0])
+        return None
+
+    topo_count = count_of(match_part)
+    if topo_count is None:
+        return []
+
+    if topo_count == 0:
+        # Phase 1: bisect MATCH patterns / growing hop prefixes
+        raw = _raw_clauses(body)
+        segs = [s for k, txt in raw if k == "MATCH" for s in _split_items(txt)]
+        if not segs:
+            return ["The MATCH pattern returned 0 rows."]
+        notes: list[str] = []
+        all_positive = True
+        for seg in segs:
+            c = count_of(f"MATCH {seg}")
+            if c is None:
+                continue
+            if c == 0:
+                all_positive = False
+                prefixes = _hop_prefixes(seg)
+                if prefixes:
+                    prev_c = None
+                    for hop_idx, pref in enumerate(prefixes, 1):
+                        hc = count_of(f"MATCH {pref}")
+                        if hc == 0:
+                            tail_hint = f" (hop {hop_idx - 1} matched {prev_c})" if prev_c is not None else ""
+                            notes.append(f"Empty at hop {hop_idx}: MATCH {pref} matched 0 rows{tail_hint}.")
+                            break
+                        prev_c = hc
+                    else:
+                        notes.append(f"Empty pattern: MATCH {seg} matched 0 rows.")
+                else:
+                    notes.append(f"Empty pattern: MATCH {seg} matched 0 rows.")
+        if notes:
+            return notes
+        if all_positive and len(segs) > 1:
+            return ["Each MATCH pattern matches rows individually, but no single node satisfies all patterns together."]
+        return ["The MATCH topology returned 0 rows."]
+
+    if not where_part:
+        return []
+
+    # Phase 2: topology > 0, bisect WHERE conjuncts
+    conjuncts = _split_and(where_part)
+    if not conjuncts:
+        return []
+    counts: list[tuple[str, int]] = []
+    for conj in conjuncts:
+        c = count_of(f"{match_part} WHERE {conj}")
+        if c is not None:
+            counts.append((conj, c))
+    if not counts:
+        return []
+    zeros = [conj for conj, c in counts if c == 0]
+    if zeros:
+        return [f"Empty at filter (out of {topo_count} pattern matches): WHERE {conj} matched 0 rows."
+                for conj in zeros]
+    if len(counts) >= 2:
+        summary = ", ".join(f"{conj} ({c})" for conj, c in counts)
+        return [f"Likely empty: pattern matches {topo_count} row(s) and each condition matches individually "
+                f"[{summary}], but no result satisfies all conditions together."]
+    return []

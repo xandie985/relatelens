@@ -7,6 +7,8 @@ const ENUM_MAX = 25;
 const SKIP_ENUM = new Set(["name", "eid", "description", "aliases"]);
 const STOP = new Set(("the a an of in on and or for to is are was what which who how many with by at from that have has " +
   "their its as be list name names number count all any most least more less than each per").split(" "));
+const CONNECTORS = new Set("of the and de la di van von in on at for to".split(" "));
+const FUZZY_CUTOFF = 0.88;
 const REPAIR_STATUSES = new Set(["01N50", "01N51", "01N52", "03N90"]);
 const STR_RE = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g;
 const CLAUSES_RE = /\b(OPTIONAL\s+MATCH|MATCH|WITH|UNWIND|RETURN|WHERE|ORDER\s+BY|SKIP|LIMIT)\b/i;
@@ -56,7 +58,8 @@ export function buildContext(exec) {
   const deg = {};
   for (const [nm, d] of q("MATCH (n)-[r]-() WHERE n.name IS NOT NULL RETURN n.name AS nm, count(r) AS d")) deg[nm] = (deg[nm] || 0) + d;
   const edgeExamples = {};
-  for (const [rt, pairs] of Object.entries(relPairs))
+  const relCardinality = {};
+  for (const [rt, pairs] of Object.entries(relPairs)) {
     for (const [sl, ol] of pairs) {
       const rows = q(`MATCH (a:\`${sl}\`)-[:\`${rt}\`]->(b:\`${ol}\`) WHERE a.name IS NOT NULL AND b.name IS NOT NULL RETURN a.name, b.name LIMIT 5000`);
       const seen = new Set();
@@ -64,7 +67,21 @@ export function buildContext(exec) {
         .sort((x, y) => (deg[y[0]] || 0) + (deg[y[1]] || 0) - (deg[x[0]] || 0) - (deg[x[1]] || 0));
       for (const [a, b] of cand.slice(0, sl === ol ? 2 : 1)) (edgeExamples[rt] ??= []).push([sl, a, ol, b]);
     }
-  return finishContext({ nodeProps, relProps, relPairs, namesByLabel, enums, edgeExamples });
+    if (pairs.length === 1 && pairs[0][0] === pairs[0][1]) {
+      const [sl, ol] = pairs[0];
+      const mo = q(`MATCH (a:\`${sl}\`)-[:\`${rt}\`]->(b:\`${ol}\`) WITH a, count(b) AS c RETURN avg(c), max(c)`);
+      const mi = q(`MATCH (a:\`${sl}\`)-[:\`${rt}\`]->(b:\`${ol}\`) WITH b, count(a) AS c RETURN avg(c), max(c)`);
+      const avgOut = Number(mo?.[0]?.[0] || 0), maxOut = Number(mo?.[0]?.[1] || 0);
+      const avgIn = Number(mi?.[0]?.[0] || 0), maxIn = Number(mi?.[0]?.[1] || 0);
+      if (maxOut === 1 && maxIn >= 2) relCardinality[rt] = `many-to-one (each :${sl} has at most 1 outgoing :${rt})`;
+      else if (maxIn === 1 && maxOut >= 2) relCardinality[rt] = `one-to-many (each :${ol} has at most 1 incoming :${rt})`;
+      else if (avgOut > 0 && avgOut < 1.1 && avgIn >= 1.4 && maxIn >= 5)
+        relCardinality[rt] = `mostly many-to-one (avg ${avgOut.toFixed(2)} outgoing vs up to ${maxIn} incoming per :${sl})`;
+      else if (avgIn > 0 && avgIn < 1.1 && avgOut >= 1.4 && maxOut >= 5)
+        relCardinality[rt] = `mostly one-to-many (up to ${maxOut} outgoing vs avg ${avgIn.toFixed(2)} incoming per :${ol})`;
+    }
+  }
+  return finishContext({ nodeProps, relProps, relPairs, namesByLabel, enums, edgeExamples, relCardinality });
 }
 
 function finishContext(ctx) {
@@ -82,6 +99,7 @@ function finishContext(ctx) {
       ctx.nameIndex.get(k).set(n + "\u0000" + lab, [n, lab]);
     }
   }
+  ctx.normNames = [...ctx.nameIndex.keys()].sort();
   return ctx;
 }
 
@@ -106,11 +124,48 @@ export function hintsText(ctx) {
     for (const [rt, exs] of Object.entries(ctx.edgeExamples))
       for (const [sl, a, ol, b] of exs) out.push(`- (:${sl} {name: ${JSON.stringify(a)}})-[:${rt}]->(:${ol} {name: ${JSON.stringify(b)}})   i.e. ${a} ${rt} ${b}`);
   }
+  if (ctx.relCardinality && Object.keys(ctx.relCardinality).length) {
+    out.push("Same-label edge cardinality: " + Object.entries(ctx.relCardinality).sort()
+      .map(([rt, desc]) => `:${rt} is ${desc}`).join("; "));
+  }
+  const intervalRels = [];
+  for (const [rt, props] of Object.entries(ctx.relProps || {}).sort())
+    for (const [sp, ep] of [["start_year", "end_year"], ["start_date", "end_date"]])
+      if (sp in props && ep in props) intervalRels.push(`:${rt} (${sp}, ${ep})`);
+  if (intervalRels.length) {
+    out.push(`Temporal intervals on ${intervalRels.join(", ")}: 'current'/'currently' means start property IS NOT NULL AND end property IS NULL.`);
+  }
   const dups = Object.entries(ctx.dupNames);
   if (dups.length)
     out.push("Names are NOT unique for some labels: " + dups.map(([lab, [k, n]]) => `:${lab} has ${k} names shared by ${n} different nodes`).join("; ") +
       ". Group, count and de-duplicate by node (e.g. WITH DISTINCT n / WITH n, count(...)), never by name; use count(DISTINCT x) when paths can repeat.");
   return out.join("\n");
+}
+
+function indelRatio(a, b) {
+  const m = a.length, n = b.length;
+  if (!m && !n) return 1;
+  if (!m || !n) return 0;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur.push(a[i - 1] === b[j - 1] ? prev[j - 1] : 1 + Math.min(prev[j], cur[j - 1]));
+    }
+    prev = cur;
+  }
+  return 1 - prev[n] / (m + n);
+}
+
+function hasUnmatchedProperNeighbor(idx, toks, ctx) {
+  for (const nb of [idx - 1, idx + 1]) {
+    if (nb > 0 && nb < toks.length) {
+      const nt = toks[nb][0];
+      const nk = norm(nt);
+      if (/^[\p{Lu}]/u.test(nt) && !STOP.has(nk) && !ctx.nameIndex.has(nk)) return true;
+    }
+  }
+  return false;
 }
 
 // ------------------------------------------------------------------ linking
@@ -126,6 +181,7 @@ export function link(question, ctx) {
         const t = toks[i][0];
         const small = [...hits.values()].some(([, lab]) => ctx.namesByLabel[lab].length <= 50);
         if (STOP.has(key) || key.length < 3 || !(/^[\p{Lu}]/u.test(t) || /\d/.test(t) || small)) continue;
+        if (!small && hasUnmatchedProperNeighbor(i, toks, ctx)) continue;
       }
       found.push([i, j, [...hits.values()].sort()]);
       break;
@@ -136,6 +192,52 @@ export function link(question, ctx) {
     if ([...Array(j - i).keys()].some((k) => used.has(i + k))) continue;
     for (let k = i; k < j; k++) used.add(k);
     for (const h of hits.slice(0, 4)) if (!entities.some((e) => e[0] === h[0] && e[1] === h[1])) entities.push(h);
+  }
+  // Fuzzy fallback for misspelled proper nouns or omitted "universe" suffix
+  const labelWords = new Set(Object.keys(ctx.nodeProps).flatMap((l) => [norm(l), norm(l) + "s"]));
+  const skipSingle = new Set([...STOP, ...[...STOP].map((w) => w + "s"), ...labelWords]);
+  const normNames = ctx.normNames || [...ctx.nameIndex.keys()].sort();
+  let i = 0;
+  while (i < toks.length) {
+    const t0 = toks[i][0];
+    if (used.has(i) || !(/^[\p{Lu}]/u.test(t0) || /\d/.test(t0))) { i++; continue; }
+    if (i === 0 && STOP.has(norm(t0))) { i++; continue; }
+    let j = i + 1;
+    while (j < toks.length && !used.has(j) && j - i < 6) {
+      const tj = toks[j][0];
+      if (/^[\p{Lu}]/u.test(tj) || /\d/.test(tj)) j++;
+      else if (CONNECTORS.has(norm(tj)) && j + 1 < toks.length && !used.has(j + 1) &&
+        (/^[\p{Lu}]/u.test(toks[j + 1][0]) || /\d/.test(toks[j + 1][0]))) j++;
+      else break;
+    }
+    let matched = false;
+    for (let end = j; end > i; end--) {
+      const key = norm(question.slice(toks[i].index, toks[end - 1].index + toks[end - 1][0].length));
+      if (!key || STOP.has(key)) continue;
+      const uHits = ctx.nameIndex.get(key + " universe");
+      if (uHits && (end - i >= 2 || (i > 0 && !skipSingle.has(key)))) {
+        for (const h of [...uHits.values()].sort().slice(0, 4))
+          if (!entities.some((e) => e[0] === h[0] && e[1] === h[1])) entities.push(h);
+        for (let k = i; k < end; k++) used.add(k);
+        i = end; matched = true; break;
+      }
+      const multi = key.includes(" ");
+      if ((multi && key.length >= 5) || (!multi && i > 0 && key.length >= 6 && !skipSingle.has(key) && end - i === j - i && !hasUnmatchedProperNeighbor(i, toks, ctx))) {
+        let bestKey = null, bestScore = FUZZY_CUTOFF;
+        for (const nk of normNames) {
+          if (Math.abs(nk.length - key.length) > Math.ceil((nk.length + key.length) * (1 - FUZZY_CUTOFF)) + 1) continue;
+          const sc = indelRatio(key, nk);
+          if (sc >= bestScore) { bestScore = sc; bestKey = nk; }
+        }
+        if (bestKey) {
+          for (const h of [...ctx.nameIndex.get(bestKey).values()].sort().slice(0, 4))
+            if (!entities.some((e) => e[0] === h[0] && e[1] === h[1])) entities.push(h);
+          for (let k = i; k < end; k++) used.add(k);
+          i = end; matched = true; break;
+        }
+      }
+    }
+    if (!matched) i++;
   }
   const qn = ` ${norm(question)} `;
   const categorical = Object.entries(ctx.enums).map(([key, vals]) =>
@@ -168,6 +270,16 @@ function clauses(q) {
   const parts = stripMaps(strip(q)).split(CLAUSES_RE);
   const out = [];
   for (let i = 1; i < parts.length; i += 2) out.push([parts[i].toUpperCase().replace(/\s+/g, " "), parts[i + 1] || ""]);
+  return out;
+}
+function rawClauses(q) {
+  const masked = maskLiterals(q);
+  const ms = [...masked.matchAll(new RegExp(CLAUSES_RE.source, "gi"))];
+  const out = [];
+  for (let i = 0; i < ms.length; i++) {
+    const end = i + 1 < ms.length ? ms[i + 1].index : q.length;
+    out.push([ms[i][1].toUpperCase().replace(/\s+/g, " "), q.slice(ms[i].index + ms[i][0].length, end)]);
+  }
   return out;
 }
 export function splitItems(text) {
@@ -223,6 +335,34 @@ export function schemaIssues(q, ctx) {
     else if (!varLabel[v] && varRel[v] && !(p in ctx.relProps[varRel[v]]))
       issues.push(`Property ${p} does not exist on :${varRel[v]}. Valid: ${JSON.stringify(Object.keys(ctx.relProps[varRel[v]]).sort())}`);
   }
+  issues.push(...returnIssues(q, ctx));
+  return issues;
+}
+
+export function returnIssues(q, ctx) {
+  const masked = maskLiterals(q);
+  const starts = [...masked.matchAll(/\bRETURN\b/gi)].map((x) => x.index + x[0].length);
+  if (!starts.length) return [];
+  const start = starts[starts.length - 1];
+  const tail = /\b(ORDER\s+BY|SKIP|LIMIT|UNION)\b/i.exec(masked.slice(start));
+  const end = tail ? start + tail.index : q.length;
+  const seg = masked.slice(start, end).replace(/^\s*DISTINCT\b/i, "");
+  const [varLabel] = bindings(q, ctx);
+  for (const [k, text] of clauses(q.slice(0, start))) {
+    if (k === "WITH") {
+      for (const m of text.matchAll(/([^,]+?)\s+AS\s+([A-Za-z_]\w*)\b/gi))
+        if (m[1].trim() !== m[2]) delete varLabel[m[2]];
+    }
+  }
+  const issues = [];
+  for (const item of splitItems(seg)) {
+    const m = /^([A-Za-z_]\w*)(?:\s+AS\s+\w+)?$/i.exec(item.trim());
+    if (m) {
+      const lab = varLabel[m[1]];
+      if (lab && "name" in (ctx.nodeProps[lab] || {}))
+        issues.push(`RETURN returns the whole node ${m[1]} (:${lab}); return a property such as ${m[1]}.name instead.`);
+    }
+  }
   return issues;
 }
 
@@ -252,16 +392,25 @@ export function valueIssues(q, ctx) {
   return issues;
 }
 
+const isAnchoredText = (text) => /\{[^}]*\bname\s*:|\b[A-Za-z_]\w*\.name\s*=/.test(text);
+
 export function crossMatchIssues(q) {
   if (/\bUNION\b|\bCALL\s*\{/i.test(q)) return [];
-  let bound = new Set(); const issues = []; let n = 0;
-  for (const [k, text] of clauses(q)) {
+  let bound = new Set(); const issues = []; let n = 0; let anchoredSoFar = true;
+  const raw = rawClauses(q);
+  for (let idx = 0; idx < raw.length; idx++) {
+    const [k, origText] = raw[idx];
+    const rawText = maskLiterals(origText);
+    const text = stripMaps(rawText);
     if (k === "MATCH" || k === "OPTIONAL MATCH") {
       n++;
+      const whereTxt = idx + 1 < raw.length && raw[idx + 1][0] === "WHERE" ? maskLiterals(raw[idx + 1][1]) : "";
+      const thisAnchored = isAnchoredText(rawText + " " + whereTxt);
       const vs = new Set([...text.matchAll(/\(\s*([A-Za-z_]\w*)/g), ...text.matchAll(/\[\s*([A-Za-z_]\w*)/g),
         ...text.matchAll(/\b([A-Za-z_]\w*)\s*=\s*\(/g)].map((m) => m[1]));
-      if (n > 1 && ![...vs].some((v) => bound.has(v)))
+      if (n > 1 && ![...vs].some((v) => bound.has(v)) && !(anchoredSoFar && thisAnchored))
         issues.push(`${k} clause #${n} shares no variable with the earlier part of the query, so it pairs every earlier row with every row it finds (a cross product). Reuse an earlier variable to connect the patterns.`);
+      anchoredSoFar = anchoredSoFar && thisAnchored;
       for (const v of vs) bound.add(v);
     } else if (k === "WITH") {
       const t = text.replace(/^\s*DISTINCT\b/i, "").trim();
@@ -351,7 +500,186 @@ export function directionIssues(q, rows, ctx, run) {
   return issues;
 }
 
-export const staticIssues = (q, ctx) => uniq([...schemaIssues(q, ctx), ...valueIssues(q, ctx), ...crossMatchIssues(q)]);
+const varTokens = (name) => new Set(name.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().match(/[a-z]+/g) || []);
+
+export function roleDirectionIssues(q, ctx) {
+  const body = strip(q);
+  const [varLabel] = bindings(q, ctx);
+  const issues = [];
+  for (const m of body.matchAll(REL_RE())) {
+    let [, lv, ll, back, rt, fwd, rv, rl] = m;
+    if (!lv || !rv || !rt || rt.includes("|") || Boolean(back) === Boolean(fwd)) continue;
+    ll = ll || varLabel[lv]; rl = rl || varLabel[rv];
+    if (!ll || ll !== rl || !hasPair(ctx.relPairs[rt], ll, ll)) continue;
+    const [subjVar, objVar] = fwd ? [lv, rv] : [rv, lv];
+    const stoks = varTokens(subjVar), otoks = varTokens(objVar);
+    let bad = false;
+    const mHas = /^has([A-Z]\w*)$/.exec(rt);
+    if (mHas) {
+      const role = mHas[1].toLowerCase();
+      bad = (stoks.has(role) && !otoks.has(role)) ||
+        (["father", "mother", "parent"].includes(role) && ["child", "children", "son", "daughter", "kid"].some((w) => otoks.has(w))) ||
+        (role === "student" && ["teacher", "teachers", "master", "mentor"].some((w) => otoks.has(w)));
+    } else if (/^\w+?By$/.test(rt)) {
+      bad = ["killer", "killers", "murderer", "assassin"].some((w) => stoks.has(w)) || ["victim", "victims"].some((w) => otoks.has(w));
+    }
+    if (bad) {
+      const ex = (ctx.edgeExamples[rt] || []).find(([sl, , ol]) => sl === ll && ol === ll);
+      issues.push(`Role/direction contradiction on :${rt}: (${subjVar})-[:${rt}]->(${objVar}) puts the wrong role on the arrow; (:${ll})-[:${rt}]->(:${ll}) reads 'subject ${rt} object'.${ex ? ` For example, (${ex[1]})-[:${rt}]->(${ex[3]}) means: ${ex[1]} ${rt} ${ex[3]}.` : ""}`);
+    }
+  }
+  return issues;
+}
+
+export function pinnedCountIssues(q, ctx) {
+  const masked = maskLiterals(q);
+  if (/\bUNION\b|\bCALL\s*\{/i.test(masked)) return [];
+  const [varLabel] = bindings(q, ctx);
+  const pinned = new Set();
+  for (const m of masked.matchAll(/\(\s*([A-Za-z_]\w*)\s*(?::\s*\w+)?\s*\{[^}]*\bname\s*:/g)) pinned.add(m[1]);
+  for (const [k, txt] of rawClauses(q)) {
+    if (k === "WHERE") {
+      const tm = maskLiterals(txt);
+      if (/\bOR\b/i.test(tm)) continue;
+      for (const m of tm.matchAll(/\b([A-Za-z_]\w*)\.name\s*=/g)) pinned.add(m[1]);
+    }
+  }
+  const issues = [];
+  const flagged = new Set();
+  for (const [k, txt] of rawClauses(q)) {
+    if (k !== "WITH" && k !== "RETURN") continue;
+    const items = splitItems(maskLiterals(txt).replace(/^\s*DISTINCT\b/i, ""));
+    for (const v of [...pinned].sort()) {
+      const lab = varLabel[v];
+      if (flagged.has(v) || !lab) continue;
+      const re = new RegExp(`\\bcount\\s*\\(\\s*(DISTINCT\\s+)?${v}\\s*\\)`, "i");
+      const hit = items.map((it) => it.match(re)).find(Boolean);
+      if (!hit) continue;
+      // count(v) without DISTINCT counts rows; it is only always 1 when rows are grouped per another node.
+      const groupedByOther = items.some((it) => !AGG_RE.test(it)
+        && [...it.split(/\s+AS\s+/i)[0].matchAll(/\b([A-Za-z_]\w*)\b/g)].some((m) => m[1] !== v && Object.hasOwn(varLabel, m[1])));
+      if (hit[1] || groupedByOther) {
+        flagged.add(v);
+        issues.push(`Variable ${v} is filtered to a single name and then counted with count(... ${v}), which is always 1. Keep the filter on one variable and count related :${lab} nodes with a separate OPTIONAL MATCH variable.`);
+      }
+    }
+  }
+  return issues;
+}
+
+export const staticIssues = (q, ctx) => uniq([
+  ...schemaIssues(q, ctx), ...roleDirectionIssues(q, ctx), ...pinnedCountIssues(q, ctx),
+  ...valueIssues(q, ctx), ...crossMatchIssues(q),
+]);
+
+function splitAnd(whereText) {
+  const masked = maskLiterals(whereText);
+  let depth = 0; const cuts = [0];
+  for (let i = 0; i < masked.length; i++) {
+    const ch = masked[i];
+    if ("([{".includes(ch)) depth++;
+    else if (")]}".includes(ch)) depth = Math.max(0, depth - 1);
+    else if (depth === 0 && masked.slice(i, i + 3).toUpperCase() === "AND") {
+      const prevOk = i === 0 || !/\w/.test(masked[i - 1]);
+      const nextOk = i + 3 === masked.length || !/\w/.test(masked[i + 3]);
+      if (prevOk && nextOk) { cuts.push(i, i + 3); i += 2; }
+    }
+  }
+  cuts.push(whereText.length);
+  const out = [];
+  for (let i = 0; i < cuts.length; i += 2) {
+    const s = whereText.slice(cuts[i], cuts[i + 1]).trim();
+    if (s) out.push(s);
+  }
+  return out;
+}
+
+function hopPrefixes(seg) {
+  const masked = maskLiterals(seg);
+  const nodeEnds = [];
+  let paren = 0, bracket = 0, brace = 0;
+  for (let i = 0; i < masked.length; i++) {
+    const ch = masked[i];
+    if (ch === "(") paren++;
+    else if (ch === ")") { paren = Math.max(0, paren - 1); if (paren === 0 && bracket === 0 && brace === 0) nodeEnds.push(i + 1); }
+    else if (ch === "[") bracket++;
+    else if (ch === "]") bracket = Math.max(0, bracket - 1);
+    else if (ch === "{") brace++;
+    else if (ch === "}") brace = Math.max(0, brace - 1);
+  }
+  return nodeEnds.length <= 2 ? [] : nodeEnds.slice(1).map((end) => seg.slice(0, end).trim());
+}
+
+export function explainEmpty(q, _ctx, exec) {
+  const masked = maskLiterals(q);
+  if (/\bUNION\b|\bCALL\s*\{/i.test(masked)) return [];
+  const ret = /\bRETURN\b/i.exec(masked);
+  if (!ret) return [];
+  const body = q.slice(0, ret.index).trim();
+  const bodyMasked = masked.slice(0, ret.index);
+  const clauseMatches = [...bodyMasked.matchAll(new RegExp(CLAUSES_RE.source, "gi"))];
+  if (!clauseMatches.length) return [];
+  const lastM = clauseMatches[clauseMatches.length - 1];
+  const lastKw = lastM[1].toUpperCase().replace(/\s+/g, " ");
+  const matchPart = lastKw === "WHERE" ? body.slice(0, lastM.index).trim() : body;
+  const wherePart = lastKw === "WHERE" ? body.slice(lastM.index + lastM[0].length).trim() : "";
+
+  const countOf = (sub) => {
+    const r = exec(`RETURN COUNT { ${sub} } AS c`);
+    return !r.error && r.rows?.length ? Number(Object.values(r.rows[0])[0]) : null;
+  };
+  const topoCount = countOf(matchPart);
+  if (topoCount === null) return [];
+
+  if (topoCount === 0) {
+    const segs = rawClauses(body).filter(([k]) => k === "MATCH").flatMap(([, txt]) => splitItems(txt));
+    if (!segs.length) return ["The MATCH pattern returned 0 rows."];
+    const notes = []; let allPos = true;
+    for (const seg of segs) {
+      const c = countOf(`MATCH ${seg}`);
+      if (c === null) continue;
+      if (c === 0) {
+        allPos = false;
+        const prefixes = hopPrefixes(seg);
+        if (prefixes.length) {
+          let prevC = null; let hit = false;
+          for (let h = 0; h < prefixes.length; h++) {
+            const hc = countOf(`MATCH ${prefixes[h]}`);
+            if (hc === 0) {
+              const tail = prevC !== null ? ` (hop ${h} matched ${prevC})` : "";
+              notes.push(`Empty at hop ${h + 1}: MATCH ${prefixes[h]} matched 0 rows${tail}.`);
+              hit = true; break;
+            }
+            prevC = hc;
+          }
+          if (!hit) notes.push(`Empty pattern: MATCH ${seg} matched 0 rows.`);
+        } else {
+          notes.push(`Empty pattern: MATCH ${seg} matched 0 rows.`);
+        }
+      }
+    }
+    if (notes.length) return notes;
+    if (allPos && segs.length > 1) return ["Each MATCH pattern matches rows individually, but no single node satisfies all patterns together."];
+    return ["The MATCH topology returned 0 rows."];
+  }
+
+  if (!wherePart) return [];
+  const conjuncts = splitAnd(wherePart);
+  if (!conjuncts.length) return [];
+  const counts = [];
+  for (const conj of conjuncts) {
+    const c = countOf(`${matchPart} WHERE ${conj}`);
+    if (c !== null) counts.push([conj, c]);
+  }
+  if (!counts.length) return [];
+  const zeros = counts.filter(([, c]) => c === 0).map(([conj]) => conj);
+  if (zeros.length) return zeros.map((conj) => `Empty at filter (out of ${topoCount} pattern matches): WHERE ${conj} matched 0 rows.`);
+  if (counts.length >= 2) {
+    const summary = counts.map(([conj, c]) => `${conj} (${c})`).join(", ");
+    return [`Likely empty: pattern matches ${topoCount} row(s) and each condition matches individually [${summary}], but no result satisfies all conditions together.`];
+  }
+  return [];
+}
 
 // ------------------------------------------------------------------ pipeline
 export const PROMPT = (schema, grounding, question) => `You translate questions into Cypher for a property-graph database (Neo4j-compatible Cypher).
@@ -361,7 +689,7 @@ ${schema}
 ${grounding ? `\n${grounding}\n` : ""}
 Question: ${question}
 
-Write one read-only Cypher query that answers the question. Return only the query, no explanation.`;
+Write one read-only Cypher query that answers the question. Return only the query, no explanation. Return only the properties or values asked for (e.g. n.name rather than the bare node n, and no extra columns).`;
 
 export const REPAIR = (base, query, issues) => `${base}
 
@@ -414,7 +742,9 @@ export async function ask(question, ctx, exec, complete, { hints = true, maxRepa
   }
   if (!result) result = exec(cypher);
   const rows = result.error ? [] : rowsOf(result);
-  const { details, notes } = rows.length ? disambiguate(cypher, rows, ctx, exec) : { details: null, notes: [] };
+  let details = null, notes = [];
+  if (rows.length) ({ details, notes } = disambiguate(cypher, rows, ctx, exec));
+  else if (!result.error) notes = explainEmpty(cypher, ctx, exec);
   return { question, cypher, status: result.error ? "error" : rows.length ? "ok" : "empty", columns: result.columns || [],
     rows, rowDetails: details, notes, error: result.error, entities: links.entities, attempts, llmCalls: calls, llmSeconds: Math.round(seconds * 10) / 10 };
 }
@@ -470,16 +800,47 @@ export function disambiguate(cypher, rows, ctx, exec) {
   return { details: null, notes };
 }
 
-export function openAICompat({ baseUrl, model, apiKey, thinking = false }) {
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "::1", "host.docker.internal"]);
+
+export function isLocalEndpoint(baseUrl) {
+  let host = "";
+  try { host = new URL(baseUrl).hostname; } catch { return false; }
+  return LOCAL_HOSTS.has(host) || host.endsWith(".localhost") || host.endsWith(".local");
+}
+
+// Hosted APIs (OpenAI, Gemini's OpenAI-compatible endpoint) reject fields local servers accept: drop or rename the one
+// the provider complained about. Mirrors relatelens.llm.adapt_body. Returns true if the body changed.
+export function adaptBody(body, errorText) {
+  const err = errorText.toLowerCase();
+  if ("chat_template_kwargs" in body && (err.includes("chat_template_kwargs") || err.includes("unrecognized") || err.includes("unknown name"))) {
+    delete body.chat_template_kwargs; return true;
+  }
+  if ("max_tokens" in body && err.includes("max_tokens")) {
+    body.max_completion_tokens = body.max_tokens; delete body.max_tokens; return true;
+  }
+  if ("temperature" in body && err.includes("temperature")) { delete body.temperature; return true; }
+  return false;
+}
+
+export function openAICompat({ baseUrl, model, apiKey, thinking = false, fetchFn = fetch }) {
+  const fixes = [];  // provider errors seen so far; replayed onto later request bodies
   return async (prompt) => {
-    const r = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-      body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature: 0, max_tokens: 4096,
-        chat_template_kwargs: { enable_thinking: thinking } }),
-    });
-    if (!r.ok) throw new Error(`LLM endpoint returned ${r.status}: ${(await r.text()).slice(0, 300)}`);
-    const d = await r.json();
-    return d.choices?.[0]?.message?.content || "";
+    const body = { model, messages: [{ role: "user", content: prompt }], temperature: 0, max_tokens: 4096 };
+    if (isLocalEndpoint(baseUrl)) body.chat_template_kwargs = { enable_thinking: thinking };
+    for (const e of fixes) adaptBody(body, e);
+    for (let adaptations = 0; ; adaptations++) {
+      const r = await fetchFn(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) {
+        const text = await r.text();
+        if (r.status === 400 && adaptations < 3 && adaptBody(body, text)) { fixes.push(text); continue; }
+        throw new Error(`LLM endpoint returned ${r.status}: ${text.slice(0, 300)}`);
+      }
+      const d = await r.json();
+      return d.choices?.[0]?.message?.content || "";
+    }
   };
 }

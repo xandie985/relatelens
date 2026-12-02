@@ -46,6 +46,7 @@ class GraphContext:
     enums: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     edge_examples: dict[str, list[tuple[str, str, str, str]]] = field(default_factory=dict)
     dup_names: dict[str, tuple[int, int]] = field(default_factory=dict)
+    rel_cardinality: dict[str, str] = field(default_factory=dict)
     name_key: str = "name"
 
     def __post_init__(self) -> None:
@@ -55,6 +56,7 @@ class GraphContext:
         for lab, names in self.names_by_label.items():
             for nm in names:
                 self.name_index[norm(nm)].add((nm, lab))
+        self.norm_names = sorted(self.name_index)
 
     # ------------------------------------------------------------------ construction
     @classmethod
@@ -109,6 +111,7 @@ class GraphContext:
                     enums[(rt, p)] = sorted(map(str, vals))
 
         edge_examples: dict[str, list[tuple[str, str, str, str]]] = {}
+        rel_cardinality: dict[str, str] = {}
         if examples:
             deg: Counter[str] = Counter()
             for nm, d in rows("MATCH (n)-[r]-() WHERE n.name IS NOT NULL RETURN n.name AS nm, count(r) AS d"):
@@ -120,6 +123,25 @@ class GraphContext:
                     cand = sorted({(str(a), str(b)) for a, b in found if a != b}, key=lambda ab: -(deg[ab[0]] + deg[ab[1]]))
                     k = 2 if sl == ol else 1  # same-label relationships are where direction is ambiguous
                     edge_examples.setdefault(rt, []).extend((sl, a, ol, b) for a, b in cand[:k])
+                if len(pairs) == 1:
+                    sl, ol = next(iter(pairs))
+                    if sl == ol:
+                        mo = rows(f"MATCH (a:{sl})-[:{rt}]->(b:{ol}) WITH a, count(b) AS c RETURN avg(c), max(c)")
+                        mi = rows(f"MATCH (a:{sl})-[:{rt}]->(b:{ol}) WITH b, count(a) AS c RETURN avg(c), max(c)")
+                        avg_out, max_out = (float(mo[0][0] or 0), int(mo[0][1] or 0)) if mo else (0.0, 0)
+                        avg_in, max_in = (float(mi[0][0] or 0), int(mi[0][1] or 0)) if mi else (0.0, 0)
+                        if max_out == 1 and max_in >= 2:
+                            rel_cardinality[rt] = f"many-to-one (each :{sl} has at most 1 outgoing :{rt})"
+                        elif max_in == 1 and max_out >= 2:
+                            rel_cardinality[rt] = f"one-to-many (each :{ol} has at most 1 incoming :{rt})"
+                        elif 0 < avg_out < 1.1 and avg_in >= 1.4 and max_in >= 5:
+                            rel_cardinality[rt] = (
+                                f"mostly many-to-one (avg {avg_out:.2f} outgoing vs up to {max_in} incoming per :{sl})"
+                            )
+                        elif 0 < avg_in < 1.1 and avg_out >= 1.4 and max_out >= 5:
+                            rel_cardinality[rt] = (
+                                f"mostly one-to-many (up to {max_out} outgoing vs avg {avg_in:.2f} incoming per :{ol})"
+                            )
 
         dup_names = {}
         for lab, names in names_by_label.items():
@@ -128,7 +150,8 @@ class GraphContext:
                 dup_names[lab] = (len(shared), sum(shared.values()))
 
         return cls(path=path, node_props=node_props, rel_props=rel_props, rel_pairs=dict(rel_pairs),
-                   names_by_label=dict(names_by_label), enums=enums, edge_examples=edge_examples, dup_names=dup_names)
+                   names_by_label=dict(names_by_label), enums=enums, edge_examples=edge_examples,
+                   dup_names=dup_names, rel_cardinality=rel_cardinality)
 
     # ------------------------------------------------------------------ prompt text
     def schema_text(self) -> str:
@@ -150,6 +173,18 @@ class GraphContext:
             for rt, exs in self.edge_examples.items():
                 for sl, a, ol, b in exs:
                     out.append(f"- (:{sl} {{name: {a!r}}})-[:{rt}]->(:{ol} {{name: {b!r}}})   i.e. {a} {rt} {b}")
+        if self.rel_cardinality:
+            out.append("Same-label edge cardinality: " + "; ".join(
+                f":{rt} is {desc}" for rt, desc in sorted(self.rel_cardinality.items())))
+        interval_rels = [
+            f":{rt} ({s_p}, {e_p})"
+            for rt, props in sorted(self.rel_props.items())
+            for s_p, e_p in (("start_year", "end_year"), ("start_date", "end_date"))
+            if s_p in props and e_p in props
+        ]
+        if interval_rels:
+            out.append("Temporal intervals on " + ", ".join(interval_rels) +
+                       ": 'current'/'currently' means start property IS NOT NULL AND end property IS NULL.")
         if self.dup_names:
             out.append("Names are NOT unique for some labels: " + "; ".join(
                 f":{lab} has {k} names shared by {n} different nodes" for lab, (k, n) in self.dup_names.items())

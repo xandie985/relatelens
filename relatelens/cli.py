@@ -1,15 +1,19 @@
 """relatelens CLI.
 
-  relatelens schema  GRAPH.rl                 show the introspected schema and grounding hints
-  relatelens check   GRAPH.rl "MATCH ..."     run the pre-execution checks on a query (no LLM)
-  relatelens ask     GRAPH.rl "question"      answer a question (needs an OpenAI-compatible LLM endpoint)
-  relatelens mcp     GRAPH.rl                 serve the tools over MCP (stdio); needs `pip install relatelens[mcp]`
+  relatelens schema        GRAPH.rl             show the introspected schema and grounding hints
+  relatelens check         GRAPH.rl "MATCH ..." run the pre-execution checks on a query (no LLM)
+  relatelens check         GRAPH.rl -f DIR      lint every query in .cypher/.cql files (CI gate: exit 1 on issues)
+  relatelens explain-empty GRAPH.rl "MATCH ..." diagnose why a query returns 0 rows (no LLM)
+  relatelens ask           GRAPH.rl "question"  answer a question (needs an OpenAI-compatible LLM endpoint)
+  relatelens mcp           GRAPH.rl             serve the tools over MCP (stdio); needs `pip install relatelens[mcp]`
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
+from pathlib import Path
 
 from .context import GraphContext
 from .llm import OpenAICompatLLM
@@ -28,6 +32,98 @@ def _table(columns: list[str], rows: list[list], limit: int) -> str:
     return "\n".join(out)
 
 
+CYPHER_SUFFIXES = (".cypher", ".cql")
+
+
+def split_statements(text: str) -> list[tuple[int, str]]:
+    """(1-based start line, statement) for each `;`-separated statement, ignoring `;` inside strings and comments."""
+    out: list[tuple[int, str]] = []
+    buf: list[str] = []
+    i, line, start, n = 0, 1, None, len(text)
+    while i < n:
+        c = text[i]
+        if c in "'\"`":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if text[j] == "\\" and c != "`" else 1
+            chunk = text[i:j + 1]
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            i = j
+            continue
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n - 2 if j < 0 else j
+            line += text.count("\n", i, j + 2)
+            i = j + 2
+            continue
+        elif c == ";":
+            stmt = "".join(buf).strip()
+            if stmt:
+                out.append((start or line, stmt))
+            buf, start = [], None
+            i += 1
+            continue
+        else:
+            chunk = c
+        if start is None and not chunk.isspace():
+            start = line
+        buf.append(chunk)
+        line += chunk.count("\n")
+        i += len(chunk)
+    stmt = "".join(buf).strip()
+    if stmt:
+        out.append((start or line, stmt))
+    return out
+
+
+def _cypher_files(paths: list[str]) -> list[Path]:
+    files: list[Path] = []
+    for p in map(Path, paths):
+        if p.is_dir():
+            files += sorted(f for f in p.rglob("*") if f.suffix.lower() in CYPHER_SUFFIXES)
+        elif p.exists():
+            files.append(p)
+        else:
+            raise FileNotFoundError(p)
+    return files
+
+
+def _check(args) -> int:
+    targets: list[tuple[str, int | None, str]] = []  # (source, line, cypher)
+    if args.cypher:
+        targets.append(("<argument>", None, args.cypher))
+    try:
+        for f in _cypher_files(args.file or []):
+            targets += [(str(f), ln, q) for ln, q in split_statements(f.read_text())]
+    except FileNotFoundError as e:
+        print(f"relatelens check: no such file or directory: {e}", file=sys.stderr)
+        return 2
+    if not targets:
+        print("relatelens check: give a query or --file", file=sys.stderr)
+        return 2
+    ctx = GraphContext.from_db(args.db, examples=False)
+    results = []
+    with RelateLens(args.db, llm=None, context=ctx) as lens:
+        for src, ln, q in targets:
+            results.append({"source": src, "line": ln, "cypher": q, "issues": lens.check(q)})
+    flagged = [r for r in results if r["issues"]]
+    if args.json:
+        print(json.dumps({"checked": len(results), "with_issues": len(flagged), "results": results},
+                         indent=2, ensure_ascii=False))
+    elif len(results) == 1 and results[0]["source"] == "<argument>":
+        print("\n".join(f"- {i}" for i in results[0]["issues"]) or "No issues found.")
+    else:
+        for r in flagged:
+            where = f"{r['source']}:{r['line']}"
+            first = re.sub(r"\s+", " ", r["cypher"])[:100]
+            print(f"{where}: {first}")
+            print("\n".join(f"  - {i}" for i in r["issues"]))
+        print(f"{len(results)} quer{'y' if len(results) == 1 else 'ies'} checked, {len(flagged)} with issues.")
+    return 1 if flagged else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="relatelens", description="Grounded, self-repairing Text2Cypher for Relate.")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -35,9 +131,16 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("schema", help="show the introspected schema and grounding hints")
     s.add_argument("db")
 
-    c = sub.add_parser("check", help="run the pre-execution checks on a Cypher query")
+    c = sub.add_parser("check", help="run the pre-execution checks on Cypher queries (no LLM); exit 1 on issues")
     c.add_argument("db")
-    c.add_argument("cypher")
+    c.add_argument("cypher", nargs="?", help="a query; or use --file")
+    c.add_argument("-f", "--file", action="append", metavar="PATH",
+                   help="a .cypher/.cql file or a directory of them (repeatable); statements split on ';'")
+    c.add_argument("--json", action="store_true", help="print results as JSON")
+
+    e = sub.add_parser("explain-empty", help="diagnose why a Cypher query returns 0 rows")
+    e.add_argument("db")
+    e.add_argument("cypher")
 
     a = sub.add_parser("ask", help="answer a question in plain English")
     a.add_argument("db")
@@ -73,14 +176,21 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "check":
+        return _check(args)
+
+    if args.cmd == "explain-empty":
         ctx = GraphContext.from_db(args.db, examples=False)
         with RelateLens(args.db, llm=None, context=ctx) as lens:
             issues = lens.check(args.cypher)
-        if not issues:
-            print("No issues found.")
+            if issues:
+                print("\n".join(f"- {i}" for i in issues))
+                return 1
+            notes = lens.explain_empty(args.cypher)
+        if not notes:
+            print("Query pattern and filters match rows (not empty).")
             return 0
-        print("\n".join(f"- {i}" for i in issues))
-        return 1
+        print("\n".join(f"- {n}" for n in notes))
+        return 0
 
     llm = OpenAICompatLLM(base_url=args.base_url, model=args.model, thinking=args.thinking)
     with RelateLens(args.db, llm, hints=not args.no_hints) as lens:
@@ -115,8 +225,6 @@ def main(argv: list[str] | None = None) -> int:
         if ev.missing_seeds:
             print(f"  (not connected: {', '.join(ev.missing_seeds)})")
         if args.mermaid:
-            from pathlib import Path
-
             Path(args.mermaid).write_text(ev.to_mermaid())
             print(f"  Mermaid diagram written to {args.mermaid}")
     print(f"\n{len(ans.rows)} rows · {ans.llm_calls} LLM call(s) · {ans.llm_seconds}s")

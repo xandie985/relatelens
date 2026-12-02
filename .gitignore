@@ -1,6 +1,8 @@
 # Private local folders and secrets (never push)
 /Data/
 /Docs/
+# Local agent notes with machine paths and endpoints
+agent-readme.md
 *.pdf
 .env
 # Python
@@ -15,5 +17,3 @@ build/
 eval/results/*.log
 node_modules/
 
-# Example graph built by scripts/build_example.py
-examples/*.rl

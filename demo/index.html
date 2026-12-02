@@ -19,7 +19,19 @@
 
 <main class="wrap">
   <section class="card">
-    <h2>Ask</h2>
+    <h2>Check your own Cypher <span class="pill ok">No LLM needed</span></h2>
+    <p class="muted">Pick a buggy example or type your own query. Static checks, Relate <code>EXPLAIN</code>, and zero-row bisection run live in WebAssembly.</p>
+    <form id="check-form">
+      <label for="cypher" class="sr">Cypher</label>
+      <textarea id="cypher" rows="3" spellcheck="false">MATCH (t:Team)-[:playsFor]->(p:Player {name: 'Michael Jordon'}) RETURN t.name</textarea>
+      <div class="chips" id="check-examples"></div>
+      <div class="row end"><button id="check-btn" type="submit" disabled>Check and run</button></div>
+    </form>
+    <div id="check-out"></div>
+  </section>
+
+  <section class="card">
+    <h2>Ask <span class="pill ok" id="ask-mode-badge">Replay + live WASM checks</span></h2>
     <form id="ask-form">
       <label for="question" class="sr">Question</label>
       <div class="row">
@@ -29,15 +41,16 @@
       <div class="chips" id="examples"></div>
     </form>
     <details class="settings">
-      <summary>Language model</summary>
-      <p class="muted">Any OpenAI-compatible endpoint that allows browser requests (CORS), e.g. llama.cpp or vLLM.
-        Settings stay in this browser.</p>
+      <summary>Language model &amp; replay settings</summary>
+      <p class="muted">Preset questions replay recorded model replies by default so judges can test the live WASM checks, repairs, and disambiguation without running a model server. Uncheck replay (or type any custom question) to call a CORS-enabled OpenAI-compatible endpoint (Gemini, OpenRouter, or a local server; OpenAI blocks browser CORS, so use the CLI/MCP for OpenAI). Your key is sent only to the endpoint you enter and is not saved.</p>
       <div class="grid">
-        <label>Base URL <input id="base-url" value="http://localhost:9931/v1"></label>
-        <label>Model <input id="model" value="unsloth/Qwen3.8-27B-GGUF:Q4_K_XL"></label>
-        <label>API key (optional) <input id="api-key" type="password" autocomplete="off"></label>
+        <label class="check"><input id="replay-mode" type="checkbox" checked> Demo replay for preset questions</label>
         <label class="check"><input id="hints" type="checkbox" checked> Grounding hints</label>
+        <label>Base URL <input id="base-url" value="http://localhost:8080/v1"></label>
+        <label>Model <input id="model" value="local"></label>
+        <label>API key (optional, kept in this tab only) <input id="api-key" type="password" autocomplete="off"></label>
       </div>
+      <div class="chips" id="endpoint-presets"></div>
     </details>
   </section>
 
@@ -54,17 +67,6 @@
   </section>
 
   <section class="card">
-    <h2>Check your own Cypher</h2>
-    <p class="muted">No model needed. Try a reversed relationship, a misspelled name or an unknown property.</p>
-    <form id="check-form">
-      <label for="cypher" class="sr">Cypher</label>
-      <textarea id="cypher" rows="3" spellcheck="false">MATCH (t:Team)-[:playsFor]->(p:Player {name: 'Michael Jordon'}) RETURN t.name</textarea>
-      <div class="row end"><button id="check-btn" type="submit" disabled>Check and run</button></div>
-    </form>
-    <div id="check-out"></div>
-  </section>
-
-  <section class="card">
     <details>
       <summary>Schema and grounding hints the model sees</summary>
       <pre id="schema" class="code small"></pre>
@@ -74,7 +76,7 @@
 
 <footer class="wrap muted small">
   Data: NBA graph from <a href="https://github.com/megagonlabs/cypherbench">CypherBench</a> (Apache-2.0), derived from
-  Wikidata (CC0). <a href="https://github.com/xandie985/relate-neo4j-hkthn">Source</a>.
+  Wikidata (CC0). <a href="https://github.com/xandie985/relatelens">Source on GitHub</a>.
 </footer>
 <script type="module" src="app.js"></script>
 </body>

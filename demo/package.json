@@ -8,6 +8,6 @@
     "serve": "python3 -m http.server 8765"
   },
   "devDependencies": {
-    "@relate/relate-wasm": "1.1.0"
+    "@relate/relate-wasm": "1.5.0"
   }
 }

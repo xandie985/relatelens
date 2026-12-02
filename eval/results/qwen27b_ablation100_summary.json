@@ -142,5 +142,13 @@
     "fictional_character"
   ],
   "sample": 100,
-  "seed": 42
+  "seed": 42,
+  "status_info": {
+    "status": "COMPLETED",
+    "complete_questions": 100,
+    "target_questions": 100,
+    "is_complete": true,
+    "updated_at": "2026-11-23T00:35:27Z",
+    "git_commit": "3c2b9d3"
+  }
 }

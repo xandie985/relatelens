@@ -35,20 +35,43 @@ test("introspection", () => {
 test("linking", () => {
   const l = L.link("Which players played for the Chicago Bulls as a point guard?", ctx);
   assert.deepEqual(l.entities, [["Chicago Bulls", "Team"], ["point guard", "Position"]]);
+  const f = L.link("How tall is Micheal Jordan on the Chicago Bull?", ctx);
+  assert.deepEqual(f.entities, [["Michael Jordan", "Player"], ["Chicago Bulls", "Team"]]);
+  const dBig = new RelateDb();
+  dBig.executeScript(
+    "CREATE (:Character {name: 'Raphael'}), " + Array.from({ length: 60 }, (_, i) => `(:Character {name: 'Char${i}'})`).join(", ") + ";",
+    null
+  );
+  const cBig = L.buildContext((q) => JSON.parse(dBig.execute(q, null)));
+  const p = L.link("Which characters were created by Raphael Sanzio?", cBig);
+  assert.deepEqual(p.entities, []);
 });
 
 test("checks match the Python checker", () => {
   assert.deepEqual(L.staticIssues("MATCH (p:Player)-[:playsFor]->(t:Team) RETURN p.name, t.name", ctx), []);
-  assert.match(L.schemaIssues("MATCH (t:Team)-[:playsFor]->(p:Player) RETURN p", ctx)[0], /Direction reversed/);
+  assert.match(L.schemaIssues("MATCH (t:Team)-[:playsFor]->(p:Player) RETURN p.name", ctx)[0], /Direction reversed/);
   assert.match(L.schemaIssues("MATCH (p:Player) RETURN p.shoe_size", ctx)[0], /Property shoe_size/);
+  assert.match(L.schemaIssues("MATCH (p:Player)-[:playsFor]->(t:Team) RETURN p", ctx)[0], /whole node p/);
+  assert.match(L.roleDirectionIssues("MATCH (killer:Character)-[:killedBy]->(victim:Character) RETURN killer.name", ctx)[0], /Role\/direction contradiction/);
+  assert.equal(L.roleDirectionIssues("MATCH (victim:Character)-[:killedBy]->(killer:Character) RETURN killer.name", ctx).length, 0);
+  assert.match(L.pinnedCountIssues("MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) WITH p, count(DISTINCT t) AS n RETURN p.name, n", ctx)[0], /always 1/);
+  const bulls = "MATCH (p:Player)-[:playsFor]->(t:Team {name: 'Chicago Bulls'}) ";
+  for (const ok of [bulls + "RETURN count(t)", bulls + "RETURN t.name, count(t) AS players",
+    "MATCH (p:Player)-[:playsFor]->(t:Team) WHERE t.name = 'Chicago Bulls' RETURN count(t)"]) assert.deepEqual(L.pinnedCountIssues(ok, ctx), [], ok);
+  for (const bad of [bulls + "RETURN count(DISTINCT t)", bulls + "RETURN p.name, count(t) AS n"]) assert.equal(L.pinnedCountIssues(bad, ctx).length, 1, bad);
   assert.match(L.valueIssues("MATCH (t:Team {name: 'Chicago Bull'}) RETURN t", ctx)[0], /"Chicago Bulls"/);
   assert.equal(L.crossMatchIssues("MATCH (:Player)-[:playsFor]->(t:Team) MATCH (:Player)-[:playsPosition]->(p:Position) RETURN p").length, 1);
+  assert.equal(L.crossMatchIssues("MATCH (a:Player {name: 'Michael Jordan'}) MATCH (b:Player {name: 'Scottie Pippen'}) RETURN a.name, b.name").length, 0);
   assert.match(L.explainIssues(exec("EXPLAIN MATCH (n:Baller) RETURN n"))[0], /01N50/);
   const q = "MATCH (p:Player)-[:playsPosition]->(:Position {name: 'point guard'}) RETURN p.name, count(*) AS n";
   assert.equal(L.nameGroupingIssues(q, [["Mike James", 2]], ctx).length, 1);
   assert.equal(L.nameGroupingIssues(q, [["Michael Jordan", 1]], ctx).length, 0);
   const wrong = "MATCH (:Character {name: 'Splinter'})<-[:hasStudent]-(s:Character) RETURN s.name";
   assert.match(L.directionIssues(wrong, [], ctx, exec)[0], /reversed it returns 1/);
+  const emptyNotes = L.explainEmpty("MATCH (p:Player)-[:playsFor]->(t:Team) WHERE p.handedness = 'left' AND t.name = 'Chicago Bulls' RETURN p.name", ctx, exec);
+  assert.match(emptyNotes[0] || "", /Likely empty:/);
+  const topoNotes = L.explainEmpty("MATCH (p:Player {name: 'Michael Jordan'})-[:playsFor]->(t:Team)-[:playsPosition]->(pos:Position) RETURN pos.name", ctx, exec);
+  assert.match(topoNotes[0] || "", /Empty at hop 2/);
 });
 
 test("ask repairs a wrong name and direction", async () => {
@@ -73,4 +96,27 @@ test("shared names get descriptions", () => {
   const { details, notes } = L.disambiguate(q, rows, c, ex);
   assert.deepEqual(notes, []);
   assert.deepEqual(details, [{ 0: "born 1975" }, { 0: "born 1990" }]);
+});
+
+test("LLM client adapts to strict hosted APIs", async () => {
+  const bodies = [];
+  const strict = (reject) => async (_url, init) => {
+    const body = JSON.parse(init.body); bodies.push(body);
+    const bad = Object.keys(body).find((k) => reject.includes(k));
+    if (bad) return { ok: false, status: 400, text: async () => `Unrecognized request argument supplied: ${bad}` };
+    return { ok: true, json: async () => ({ choices: [{ message: { content: "MATCH (n) RETURN n" } }] }) };
+  };
+  const hosted = L.openAICompat({ baseUrl: "https://api.openai.com/v1", model: "m", apiKey: "k", fetchFn: strict(["chat_template_kwargs"]) });
+  assert.equal(await hosted("q"), "MATCH (n) RETURN n");
+  assert.equal(bodies.length, 1);
+  assert.ok(!("chat_template_kwargs" in bodies[0]));
+
+  bodies.length = 0;
+  const local = L.openAICompat({ baseUrl: "http://localhost:8080/v1", model: "m", fetchFn: strict(["chat_template_kwargs", "max_tokens", "temperature"]) });
+  assert.equal(await local("q"), "MATCH (n) RETURN n");
+  const last = bodies.at(-1);
+  assert.ok(!("chat_template_kwargs" in last) && !("temperature" in last) && last.max_completion_tokens === 4096);
+  const n = bodies.length;
+  await local("again");
+  assert.equal(bodies.length, n + 1);
 });
