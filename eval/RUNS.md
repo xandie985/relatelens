@@ -12,6 +12,7 @@ Maintained automatically by `scripts/eval_cypherbench.py`; interrupted runs can 
 | [`qwen27b_ablation100`](#run-qwen27b_ablation100) | COMPLETED (100/100) | `3c2b9d3` | 100/100 | 55.0% | 80.0% | +25.0 (p=4.17e-07) | `unsloth/Qwen3.8-27B-GGUF:Q4_K_XL` | [qwen27b_ablation100_summary.json](results/qwen27b_ablation100_summary.json) |
 | [`qwen27b_dryrun200`](#run-qwen27b_dryrun200) | COMPLETED (200/200) | `cb80748+dirty` | 200/200 | 65.0% | 84.5% | +19.5 (p=2.78e-09) | `qwen3.8-27b-ud-q4-k-xl, unsloth/Qwen3.8-27B-GGUF:Q4_K_XL` | [qwen27b_dryrun200_summary.json](results/qwen27b_dryrun200_summary.json) |
 | [`gemini4_hydrogen_med_dry50`](#run-gemini4_hydrogen_med_dry50) | COMPLETED (50/50) | `cb80748` | 50/50 | 90.0% | 96.0% | +6.0 (p=0.25) | `gemini-4-hydrogen` | [gemini4_hydrogen_med_dry50_summary.json](results/gemini4_hydrogen_med_dry50_summary.json) |
+| [`gemini4_hydrogen_med_heldout_ta50`](#run-gemini4_hydrogen_med_heldout_ta50) | COMPLETED (50/50) | `78e87cd` | 50/50 | 94.0% | 98.0% | +4.0 (p=0.5) | `gemini-4-hydrogen` | [gemini4_hydrogen_med_heldout_ta50_summary.json](results/gemini4_hydrogen_med_heldout_ta50_summary.json) |
 <!-- INDEX:END -->
 
 ---
@@ -155,3 +156,36 @@ python scripts/eval_cypherbench.py --questions test.json --graphs graphs/ --n 50
 - Records JSONL: [`results/gemini4_hydrogen_med_dry50.jsonl`](results/gemini4_hydrogen_med_dry50.jsonl)
 - Summary JSON: [`results/gemini4_hydrogen_med_dry50_summary.json`](results/gemini4_hydrogen_med_dry50_summary.json)
 <!-- RUN:gemini4_hydrogen_med_dry50:END -->
+
+<!-- RUN:gemini4_hydrogen_med_heldout_ta50:START -->
+<!-- META:{"tag": "gemini4_hydrogen_med_heldout_ta50", "status": "COMPLETED (50/50)", "commit": "78e87cd", "questions": "50/50", "baseline_ex": "94.0%", "full_ex": "98.0%", "gain": "+4.0 (p=0.5)", "models": "gemini-4-hydrogen", "summary_link": "[gemini4_hydrogen_med_heldout_ta50_summary.json](results/gemini4_hydrogen_med_heldout_ta50_summary.json)"} -->
+### Run: `gemini4_hydrogen_med_heldout_ta50`
+
+- **Status:** `COMPLETED` (50 / 50 complete questions)
+- **Last Updated (UTC):** `2026-12-02T21:21:24Z`
+- **Git Commit:** `78e87cd`
+- **Setup:** domains=`terrorist_attack`, sample=`50`, seed=`42`, arms=`baseline,full`, workers=`4`, temperature=`0`, thinking=`off`, reasoning_effort=`medium`
+- **Notes:** Held-out: 50 terrorist_attack questions from CypherBench train.json (domain not in the 844 test set, never used for tuning)
+
+**Reproduce / Resume Command:**
+```bash
+python scripts/eval_cypherbench.py --questions train.json --graphs graphs/ --domains terrorist_attack --n 50 --base-url https://generativelanguage.googleapis.com/v1beta/openai --model gemini-4-hydrogen --workers 4 --reasoning-effort medium --tag gemini4_hydrogen_med_heldout_ta50
+```
+
+**LLM Endpoints:**
+
+| Endpoint URL | Model ID | Recorded Calls |
+|---|---|---:|
+| `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-4-hydrogen` | 100 |
+
+**Results:**
+
+| Arm | EX (Strict) | EX (Lenient) | Per-Domain EX | Status (`ok`/`empty`/`err`) | Repaired | LLM Calls | Prompt Tokens | LLM Time | vs. Baseline |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| `baseline` | **94.0%** | 94.0% | terrorist_attack: 94.0% | 49/1/0 | 0 | 50 | 18,401 | 286.3s | — |
+| `full` | **98.0%** | 98.0% | terrorist_attack: 98.0% | 49/1/0 | 1 | 51 | 36,719 | 229.9s | +4.0 (2/0, p=0.5) |
+
+**Artifact File Locations:**
+- Records JSONL: [`results/gemini4_hydrogen_med_heldout_ta50.jsonl`](results/gemini4_hydrogen_med_heldout_ta50.jsonl)
+- Summary JSON: [`results/gemini4_hydrogen_med_heldout_ta50_summary.json`](results/gemini4_hydrogen_med_heldout_ta50_summary.json)
+<!-- RUN:gemini4_hydrogen_med_heldout_ta50:END -->

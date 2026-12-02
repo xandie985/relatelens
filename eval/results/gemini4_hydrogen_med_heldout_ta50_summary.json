@@ -1,0 +1,55 @@
+{
+  "n_questions": 50,
+  "arms": {
+    "baseline": {
+      "ex": 94.0,
+      "ex_lenient": 94.0,
+      "per_domain": {
+        "terrorist_attack": 94.0
+      },
+      "status": {
+        "ok": 49,
+        "empty": 1
+      },
+      "repaired": 0,
+      "llm_calls": 50,
+      "tokens_in": 18401,
+      "llm_seconds": 286.3
+    },
+    "full": {
+      "ex": 98.0,
+      "ex_lenient": 98.0,
+      "per_domain": {
+        "terrorist_attack": 98.0
+      },
+      "status": {
+        "ok": 49,
+        "empty": 1
+      },
+      "repaired": 1,
+      "llm_calls": 51,
+      "tokens_in": 36719,
+      "llm_seconds": 229.9,
+      "vs_baseline": {
+        "gain_pts": 4.0,
+        "only_this": 2,
+        "only_baseline": 0,
+        "mcnemar_p": 0.5
+      }
+    }
+  },
+  "tag": "gemini4_hydrogen_med_heldout_ta50",
+  "domains": [
+    "terrorist_attack"
+  ],
+  "sample": 50,
+  "seed": 42,
+  "status_info": {
+    "status": "COMPLETED",
+    "complete_questions": 50,
+    "target_questions": 50,
+    "is_complete": true,
+    "updated_at": "2026-12-02T21:21:24Z",
+    "git_commit": "78e87cd"
+  }
+}
