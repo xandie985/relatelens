@@ -67,7 +67,7 @@ class OpenAICompatLLM:
 
     def __init__(self, base_url: str | None = None, model: str | None = None, api_key: str | None = None,
                  thinking: bool = False, temperature: float = 0.0, max_tokens: int = 4096, timeout: float = 1800,
-                 reasoning_effort: str | None = None) -> None:
+                 reasoning_effort: str | None = None, extra_body: dict | None = None) -> None:
         self.base_url = (base_url or os.environ.get("RELATELENS_BASE_URL") or "http://localhost:8080/v1").rstrip("/")
         self.model = model or os.environ.get("RELATELENS_MODEL") or "local"
         self.api_key = api_key or os.environ.get("RELATELENS_API_KEY")
@@ -82,6 +82,7 @@ class OpenAICompatLLM:
         self.reasoning_effort = reasoning_effort if reasoning_effort is not None else (
             os.environ.get("RELATELENS_REASONING_EFFORT") or None
         )
+        self.extra_body = dict(extra_body or {})  # extra sampler fields, e.g. llama.cpp's DRY anti-repetition
         self._body_fixes: list[str] = []  # adaptations a provider required, reused for later calls
 
     def _body(self, prompt: str) -> dict:
@@ -92,6 +93,7 @@ class OpenAICompatLLM:
             body["chat_template_kwargs"] = {"enable_thinking": self.thinking}
         if self.reasoning_effort:
             body["reasoning_effort"] = self.reasoning_effort
+        body.update(self.extra_body)
         for err in self._body_fixes:
             adapt_body(body, err)
         return body
@@ -133,5 +135,9 @@ class OpenAICompatLLM:
 def extract_cypher(text: str) -> str:
     """Take the query out of a model reply (code fence or bare text), dropping any thinking block."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S)
-    m = re.search(r"```(?:cypher|sql)?\s*(.*?)```", text, re.S | re.I)
-    return (m.group(1) if m else text).strip().rstrip(";").strip()
+    m = re.search(r"```[\w-]*[ \t]*\n?(.*?)```", text, re.S)
+    if m:
+        body = m.group(1)
+    else:  # an unpaired fence: small models often open one and never close it, or close one they never opened
+        body = re.sub(r"^\s*```[\w-]*[ \t]*\n?", "", text).split("```", 1)[0]
+    return body.strip().rstrip(";").strip()

@@ -95,3 +95,11 @@ def test_gemini_key_fallback_and_reasoning_effort(monkeypatch):
     assert calls[0]["body"]["reasoning_effort"] == "medium"
     assert "reasoning_effort" not in calls[1]["body"]
     assert calls[0]["headers"]["Authorization"] == "Bearer gem-test"
+
+
+def test_extra_body_sampler_fields_are_sent_and_can_override(monkeypatch):
+    calls: list[dict] = []
+    monkeypatch.setattr(httpx, "post", strict_api(set(), calls))
+    extra = {"temperature": 0.6, "repeat_penalty": 1.1}
+    L.OpenAICompatLLM(base_url="http://localhost:8080/v1", model="m", extra_body=extra).complete("q")
+    assert calls[0]["body"]["temperature"] == 0.6 and calls[0]["body"]["repeat_penalty"] == 1.1

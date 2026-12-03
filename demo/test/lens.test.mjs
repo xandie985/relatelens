@@ -85,6 +85,14 @@ test("ask repairs a wrong name and direction", async () => {
   assert.match(llm.prompts[0], /Splinter hasStudent Raphael/);
 });
 
+test("extractCypher handles paired and unpaired code fences", () => {
+  assert.equal(L.extractCypher("```cypher\nMATCH (n) RETURN n;\n```"), "MATCH (n) RETURN n");
+  assert.equal(L.extractCypher("MATCH (n) RETURN n.name\n```"), "MATCH (n) RETURN n.name");
+  assert.equal(L.extractCypher("MATCH (n) RETURN n\n```\nThis returns all nodes."), "MATCH (n) RETURN n");
+  assert.equal(L.extractCypher("```cypher\nMATCH (n) RETURN n;"), "MATCH (n) RETURN n");
+  assert.equal(L.extractCypher("Here it is:\n```cql\nMATCH (n) RETURN n\n```\nDone."), "MATCH (n) RETURN n");
+});
+
 test("repeated rows are de-duplicated by node, shared names kept apart", async () => {
   const q = "MATCH (p:Player)-[:playsPosition]->(pos:Position) RETURN pos.name";
   const ans = await L.ask("Which positions do players play?", ctx, exec, scripted(q));

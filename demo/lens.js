@@ -703,8 +703,10 @@ Write a corrected query. Return only the query, no explanation.`;
 
 export function extractCypher(text) {
   text = text.replace(/<think>[\s\S]*?<\/think>/g, "");
-  const m = text.match(/```(?:cypher|sql)?\s*([\s\S]*?)```/i);
-  return (m ? m[1] : text).trim().replace(/;\s*$/, "").trim();
+  const m = text.match(/```[\w-]*[ \t]*\n?([\s\S]*?)```/);
+  // an unpaired fence: small models often open one and never close it, or close one they never opened
+  const body = m ? m[1] : text.replace(/^\s*```[\w-]*[ \t]*\n?/, "").split("```")[0];
+  return body.trim().replace(/;\s*$/, "").trim();
 }
 
 export function checkQuery(cypher, ctx, exec) {

@@ -213,6 +213,7 @@ def _render_run_block(
     command: str,
     reasoning_effort: str | None = None,
     notes: str = "",
+    max_tokens: int = 4096,
 ) -> str:
     n_done = summary.get("n_questions", 0)
     ep_rows, models_short = _fmt_endpoints_summary(endpoints, recs)
@@ -249,7 +250,8 @@ def _render_run_block(
         f"- **Git Commit:** `{git_commit}`",
         f"- **Setup:** domains=`{','.join(domains)}`, sample=`{sample_desc}`, seed=`{seed}`, "
         f"arms=`{','.join(arms)}`, workers=`{n_workers}`, temperature=`0`, thinking=`{'on' if thinking else 'off'}`"
-        + (f", reasoning_effort=`{reasoning_effort}`" if reasoning_effort else ""),
+        + (f", reasoning_effort=`{reasoning_effort}`" if reasoning_effort else "")
+        + (f", max_tokens=`{max_tokens}`" if max_tokens != 4096 else ""),
     ]
     if notes:
         lines.append(f"- **Notes:** {notes}")
@@ -386,6 +388,10 @@ def _reconstruct_command(a: argparse.Namespace, arms: list[str]) -> str:
         parts.append("--thinking")
     if a.reasoning_effort:
         parts += ["--reasoning-effort", a.reasoning_effort]
+    if a.max_tokens != 4096:
+        parts += ["--max-tokens", str(a.max_tokens)]
+    if a.sampler:
+        parts += ["--sampler", shlex.quote(json.dumps(a.sampler))]
     if str(a.out) != "eval/results":
         parts += ["--out", str(a.out)]
     parts += ["--tag", a.tag]
@@ -406,6 +412,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--workers", type=int, default=0, help="concurrent evaluation workers (default: len(endpoints) or 1)")
     ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--reasoning-effort", help="reasoning_effort sent to OpenAI-compatible APIs (e.g. low, medium, high)")
+    ap.add_argument("--max-tokens", type=int, default=4096,
+                    help="output token cap per LLM call (default 4096); a lower cap stops small models' repetition loops early")
+    ap.add_argument("--sampler", type=json.loads, default=None,
+                    help='JSON of extra sampler fields sent with every request, e.g. \'{"dry_multiplier": 0.8}\'')
     ap.add_argument("--retry-errors", action="store_true", help="re-run any (qid, arm) records that ended with an error")
     ap.add_argument("--out", type=Path, default=Path("eval/results"))
     ap.add_argument("--tag", default="run")
@@ -484,6 +494,7 @@ def main(argv: list[str] | None = None) -> int:
                 command=cmd_str,
                 reasoning_effort=a.reasoning_effort,
                 notes=a.notes,
+                max_tokens=a.max_tokens,
             )
         return summary
 
@@ -522,7 +533,8 @@ def main(argv: list[str] | None = None) -> int:
             nonlocal completed_q
             base_url, model = endpoints[worker_id % len(endpoints)]
             llm = OpenAICompatLLM(base_url=base_url, model=model, thinking=a.thinking,
-                                  reasoning_effort=a.reasoning_effort)
+                                  reasoning_effort=a.reasoning_effort, max_tokens=a.max_tokens,
+                                  extra_body=a.sampler)
             resolved_ep = base_url or os.environ.get("RELATELENS_BASE_URL") or "http://localhost:8080/v1"
             resolved_model = model or llm.model
             lenses: dict[tuple[str, str], RelateLens] = {}
@@ -564,6 +576,8 @@ def main(argv: list[str] | None = None) -> int:
                                 "timestamp": _utc_now(),
                                 "git_commit": git_sha,
                             }
+                            if a.sampler:
+                                rec["sampler"] = a.sampler
                         except Exception as exc:  # noqa: BLE001  (LLM unreachable etc.: skip, retry on resume)
                             with io_lock:
                                 print(f"  ! [w{worker_id}] {arm} {q['qid']}: {type(exc).__name__}: {exc}", flush=True)

@@ -18,6 +18,11 @@ class ScriptedLLM:
 def test_extract_cypher():
     assert extract_cypher("```cypher\nMATCH (n) RETURN n;\n```") == "MATCH (n) RETURN n"
     assert extract_cypher("<think>hmm</think>MATCH (n) RETURN n") == "MATCH (n) RETURN n"
+    # unpaired fences (common with small models): a closing fence with no opening one, and the reverse
+    assert extract_cypher("MATCH (n) RETURN n.name\n```") == "MATCH (n) RETURN n.name"
+    assert extract_cypher("MATCH (n) RETURN n\n```\nThis returns all nodes.") == "MATCH (n) RETURN n"
+    assert extract_cypher("```cypher\nMATCH (n) RETURN n;") == "MATCH (n) RETURN n"
+    assert extract_cypher("Here it is:\n```cql\nMATCH (n) RETURN n\n```\nDone.") == "MATCH (n) RETURN n"
 
 
 def test_answers_without_repair(graph_path):
