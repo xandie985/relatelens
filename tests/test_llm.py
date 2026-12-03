@@ -64,10 +64,14 @@ def test_other_errors_are_reported_not_adapted(monkeypatch):
 
 
 def test_openai_key_fallback_only_for_openai(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("RELATELENS_API_KEY", raising=False)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     assert L.OpenAICompatLLM(base_url="https://api.openai.com/v1").api_key == "sk-test"
     assert L.OpenAICompatLLM(base_url="https://openrouter.ai/api/v1").api_key is None
+    assert L.OpenAICompatLLM(base_url="http://localhost:8080/v1").api_key is None
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
+    assert L.OpenAICompatLLM(base_url="https://openrouter.ai/api/v1").api_key == "or-test"
     assert L.OpenAICompatLLM(base_url="http://localhost:8080/v1").api_key is None
 
 

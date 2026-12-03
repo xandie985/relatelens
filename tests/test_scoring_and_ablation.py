@@ -116,3 +116,8 @@ def test_eval_resumes_from_corrupt_checkpoint_and_updates_runs_md(tmp_path, grap
     assert len(calls) == 1
     refreshed = [json.loads(l) for l in rec_path.read_text().splitlines() if l.strip()]
     assert len(refreshed) == 4 and all(r["status"] == "ok" for r in refreshed)
+
+    # an empty --log-md disables the ledger instead of trying to read the current directory
+    md_before = log_md.read_text()
+    assert ev.main(args[:-4] + ["--log-md", "", "--tag", "demo_run"]) == 0
+    assert log_md.read_text() == md_before

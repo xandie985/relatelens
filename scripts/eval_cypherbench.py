@@ -409,7 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--retry-errors", action="store_true", help="re-run any (qid, arm) records that ended with an error")
     ap.add_argument("--out", type=Path, default=Path("eval/results"))
     ap.add_argument("--tag", default="run")
-    ap.add_argument("--log-md", type=Path, default=Path("eval/RUNS.md"), help="Markdown experiment ledger path (empty to disable)")
+    ap.add_argument("--log-md", type=lambda s: Path(s) if s.strip() else None, default=Path("eval/RUNS.md"), help="Markdown experiment ledger path (empty to disable)")
     ap.add_argument("--commit-label", default="", help="override git commit label recorded in RUNS.md")
     ap.add_argument("--notes", default="", help="optional notes stored in RUNS.md")
     ap.add_argument("--summary-only", action="store_true", help="recompute summary and update RUNS.md from existing records")
@@ -462,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
             "git_commit": git_sha,
         }
         _atomic_write(sum_path, json.dumps(summary, indent=2) + "\n")
-        if a.log_md and str(a.log_md).strip():
+        if a.log_md:
             update_runs_markdown(
                 a.log_md,
                 tag=a.tag,
