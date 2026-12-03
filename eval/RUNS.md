@@ -13,6 +13,7 @@ Maintained automatically by `scripts/eval_cypherbench.py`; interrupted runs can 
 | [`qwen27b_dryrun200`](#run-qwen27b_dryrun200) | COMPLETED (200/200) | `cb80748+dirty` | 200/200 | 65.0% | 84.5% | +19.5 (p=2.78e-09) | `qwen3.8-27b-ud-q4-k-xl, unsloth/Qwen3.8-27B-GGUF:Q4_K_XL` | [qwen27b_dryrun200_summary.json](results/qwen27b_dryrun200_summary.json) |
 | [`gemini4_hydrogen_med_dry50`](#run-gemini4_hydrogen_med_dry50) | COMPLETED (50/50) | `cb80748` | 50/50 | 90.0% | 96.0% | +6.0 (p=0.25) | `gemini-4-hydrogen` | [gemini4_hydrogen_med_dry50_summary.json](results/gemini4_hydrogen_med_dry50_summary.json) |
 | [`gemini4_hydrogen_med_heldout_ta50`](#run-gemini4_hydrogen_med_heldout_ta50) | COMPLETED (50/50) | `78e87cd` | 50/50 | 94.0% | 98.0% | +4.0 (p=0.5) | `gemini-4-hydrogen` | [gemini4_hydrogen_med_heldout_ta50_summary.json](results/gemini4_hydrogen_med_heldout_ta50_summary.json) |
+| [`qwen38_27b_heldout_ta50`](#run-qwen38_27b_heldout_ta50) | COMPLETED (50/50) | `13ca0c8` | 50/50 | 78.0% | 98.0% | +20.0 (p=0.00195) | `unsloth/Qwen3.8-27B-GGUF:Q4_K_XL` | [qwen38_27b_heldout_ta50_summary.json](results/qwen38_27b_heldout_ta50_summary.json) |
 <!-- INDEX:END -->
 
 ---
@@ -189,3 +190,36 @@ python scripts/eval_cypherbench.py --questions train.json --graphs graphs/ --dom
 - Records JSONL: [`results/gemini4_hydrogen_med_heldout_ta50.jsonl`](results/gemini4_hydrogen_med_heldout_ta50.jsonl)
 - Summary JSON: [`results/gemini4_hydrogen_med_heldout_ta50_summary.json`](results/gemini4_hydrogen_med_heldout_ta50_summary.json)
 <!-- RUN:gemini4_hydrogen_med_heldout_ta50:END -->
+
+<!-- RUN:qwen38_27b_heldout_ta50:START -->
+<!-- META:{"tag": "qwen38_27b_heldout_ta50", "status": "COMPLETED (50/50)", "commit": "13ca0c8", "questions": "50/50", "baseline_ex": "78.0%", "full_ex": "98.0%", "gain": "+20.0 (p=0.00195)", "models": "unsloth/Qwen3.8-27B-GGUF:Q4_K_XL", "summary_link": "[qwen38_27b_heldout_ta50_summary.json](results/qwen38_27b_heldout_ta50_summary.json)"} -->
+### Run: `qwen38_27b_heldout_ta50`
+
+- **Status:** `COMPLETED` (50 / 50 complete questions)
+- **Last Updated (UTC):** `2026-12-03T00:38:55Z`
+- **Git Commit:** `13ca0c8`
+- **Setup:** domains=`terrorist_attack`, sample=`50`, seed=`42`, arms=`baseline,full`, workers=`2`, temperature=`0`, thinking=`off`
+- **Notes:** Held-out: same 50 terrorist_attack questions from CypherBench train.json as gemini4_hydrogen_med_heldout_ta50 (domain not in the 844 test set, never used for tuning). Local llama.cpp, Qwen3.8-27B UD-Q4_K_XL, thinking off.
+
+**Reproduce / Resume Command:**
+```bash
+python scripts/eval_cypherbench.py --questions train.json --graphs graphs/ --domains terrorist_attack --n 50 --base-url http://127.0.0.1:9931/v1 --model unsloth/Qwen3.8-27B-GGUF:Q4_K_XL --workers 2 --tag qwen38_27b_heldout_ta50
+```
+
+**LLM Endpoints:**
+
+| Endpoint URL | Model ID | Recorded Calls |
+|---|---|---:|
+| `http://127.0.0.1:9931/v1` | `unsloth/Qwen3.8-27B-GGUF:Q4_K_XL` | 100 |
+
+**Results:**
+
+| Arm | EX (Strict) | EX (Lenient) | Per-Domain EX | Status (`ok`/`empty`/`err`) | Repaired | LLM Calls | Prompt Tokens | LLM Time | vs. Baseline |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| `baseline` | **78.0%** | 78.0% | terrorist_attack: 78.0% | 44/5/1 | 0 | 50 | 16,814 | 1822.2s | — |
+| `full` | **98.0%** | 98.0% | terrorist_attack: 98.0% | 50/0/0 | 1 | 51 | 35,323 | 2425.4s | +20.0 (10/0, p=0.00195) |
+
+**Artifact File Locations:**
+- Records JSONL: [`results/qwen38_27b_heldout_ta50.jsonl`](results/qwen38_27b_heldout_ta50.jsonl)
+- Summary JSON: [`results/qwen38_27b_heldout_ta50_summary.json`](results/qwen38_27b_heldout_ta50_summary.json)
+<!-- RUN:qwen38_27b_heldout_ta50:END -->

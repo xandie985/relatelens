@@ -1,0 +1,55 @@
+{
+  "n_questions": 50,
+  "arms": {
+    "baseline": {
+      "ex": 78.0,
+      "ex_lenient": 78.0,
+      "per_domain": {
+        "terrorist_attack": 78.0
+      },
+      "status": {
+        "ok": 44,
+        "empty": 5,
+        "error": 1
+      },
+      "repaired": 0,
+      "llm_calls": 50,
+      "tokens_in": 16814,
+      "llm_seconds": 1822.2
+    },
+    "full": {
+      "ex": 98.0,
+      "ex_lenient": 98.0,
+      "per_domain": {
+        "terrorist_attack": 98.0
+      },
+      "status": {
+        "ok": 50
+      },
+      "repaired": 1,
+      "llm_calls": 51,
+      "tokens_in": 35323,
+      "llm_seconds": 2425.4,
+      "vs_baseline": {
+        "gain_pts": 20.0,
+        "only_this": 10,
+        "only_baseline": 0,
+        "mcnemar_p": 0.00195
+      }
+    }
+  },
+  "tag": "qwen38_27b_heldout_ta50",
+  "domains": [
+    "terrorist_attack"
+  ],
+  "sample": 50,
+  "seed": 42,
+  "status_info": {
+    "status": "COMPLETED",
+    "complete_questions": 50,
+    "target_questions": 50,
+    "is_complete": true,
+    "updated_at": "2026-12-03T00:38:55Z",
+    "git_commit": "13ca0c8"
+  }
+}
