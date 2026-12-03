@@ -1,0 +1,57 @@
+{
+  "n_questions": 50,
+  "arms": {
+    "baseline": {
+      "ex": 54.0,
+      "ex_lenient": 60.0,
+      "per_domain": {
+        "terrorist_attack": 54.0
+      },
+      "status": {
+        "ok": 35,
+        "empty": 9,
+        "error": 6
+      },
+      "repaired": 0,
+      "llm_calls": 50,
+      "tokens_in": 15684,
+      "llm_seconds": 529.3
+    },
+    "full": {
+      "ex": 70.0,
+      "ex_lenient": 74.0,
+      "per_domain": {
+        "terrorist_attack": 70.0
+      },
+      "status": {
+        "ok": 41,
+        "error": 5,
+        "empty": 4
+      },
+      "repaired": 13,
+      "llm_calls": 70,
+      "tokens_in": 53945,
+      "llm_seconds": 1477.0,
+      "vs_baseline": {
+        "gain_pts": 16.0,
+        "only_this": 11,
+        "only_baseline": 3,
+        "mcnemar_p": 0.0574
+      }
+    }
+  },
+  "tag": "k2horizon37b_heldout_ta50",
+  "domains": [
+    "terrorist_attack"
+  ],
+  "sample": 50,
+  "seed": 42,
+  "status_info": {
+    "status": "COMPLETED",
+    "complete_questions": 50,
+    "target_questions": 50,
+    "is_complete": true,
+    "updated_at": "2026-12-03T22:03:50Z",
+    "git_commit": "1e7e4e0"
+  }
+}

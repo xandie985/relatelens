@@ -14,6 +14,7 @@ Maintained automatically by `scripts/eval_cypherbench.py`; interrupted runs can 
 | [`gemini4_hydrogen_med_dry50`](#run-gemini4_hydrogen_med_dry50) | COMPLETED (50/50) | `cb80748` | 50/50 | 90.0% | 96.0% | +6.0 (p=0.25) | `gemini-4-hydrogen` | [gemini4_hydrogen_med_dry50_summary.json](results/gemini4_hydrogen_med_dry50_summary.json) |
 | [`gemini4_hydrogen_med_heldout_ta50`](#run-gemini4_hydrogen_med_heldout_ta50) | COMPLETED (50/50) | `78e87cd` | 50/50 | 94.0% | 98.0% | +4.0 (p=0.5) | `gemini-4-hydrogen` | [gemini4_hydrogen_med_heldout_ta50_summary.json](results/gemini4_hydrogen_med_heldout_ta50_summary.json) |
 | [`qwen38_27b_heldout_ta50`](#run-qwen38_27b_heldout_ta50) | COMPLETED (50/50) | `13ca0c8` | 50/50 | 78.0% | 98.0% | +20.0 (p=0.00195) | `unsloth/Qwen3.8-27B-GGUF:Q4_K_XL` | [qwen38_27b_heldout_ta50_summary.json](results/qwen38_27b_heldout_ta50_summary.json) |
+| [`k2horizon37b_heldout_ta50`](#run-k2horizon37b_heldout_ta50) | COMPLETED (50/50) | `1e7e4e0` | 50/50 | 54.0% | 70.0% | +16.0 (p=0.0574) | `IFM/K2-Horizon-3.7B-GGUF:Q4_K_M` | [k2horizon37b_heldout_ta50_summary.json](results/k2horizon37b_heldout_ta50_summary.json) |
 <!-- INDEX:END -->
 
 ---
@@ -223,3 +224,36 @@ python scripts/eval_cypherbench.py --questions train.json --graphs graphs/ --dom
 - Records JSONL: [`results/qwen38_27b_heldout_ta50.jsonl`](results/qwen38_27b_heldout_ta50.jsonl)
 - Summary JSON: [`results/qwen38_27b_heldout_ta50_summary.json`](results/qwen38_27b_heldout_ta50_summary.json)
 <!-- RUN:qwen38_27b_heldout_ta50:END -->
+
+<!-- RUN:k2horizon37b_heldout_ta50:START -->
+<!-- META:{"tag": "k2horizon37b_heldout_ta50", "status": "COMPLETED (50/50)", "commit": "1e7e4e0", "questions": "50/50", "baseline_ex": "54.0%", "full_ex": "70.0%", "gain": "+16.0 (p=0.0574)", "models": "IFM/K2-Horizon-3.7B-GGUF:Q4_K_M", "summary_link": "[k2horizon37b_heldout_ta50_summary.json](results/k2horizon37b_heldout_ta50_summary.json)"} -->
+### Run: `k2horizon37b_heldout_ta50`
+
+- **Status:** `COMPLETED` (50 / 50 complete questions)
+- **Last Updated (UTC):** `2026-12-03T22:03:50Z`
+- **Git Commit:** `1e7e4e0`
+- **Setup:** domains=`terrorist_attack`, sample=`50`, seed=`42`, arms=`baseline,full`, workers=`4`, temperature=`0`, thinking=`off`, max_tokens=`1024`
+- **Notes:** Held-out: same 50 terrorist_attack questions as gemini4_hydrogen_med_heldout_ta50 and qwen38_27b_heldout_ta50. Weak-model check: K2-Horizon 3.7B Q4_K_M on local llama.cpp, thinking off, max_tokens 1024 to cap repetition loops. 5 answers (2 baseline, 3 full) looped to the token cap; rerunning them with DRY or temperature 0.6 + repeat_penalty 1.1 broke most loops but none became correct, and all 5 questions are wrong in both arms, so they do not change the comparison (excluding them: 60.0% -> 77.8%). The repair loop rarely helps this model: 13 repaired, 2 correct.
+
+**Reproduce / Resume Command:**
+```bash
+python scripts/eval_cypherbench.py --questions train.json --graphs graphs/ --domains terrorist_attack --n 50 --base-url http://127.0.0.1:8091/v1 --model IFM/K2-Horizon-3.7B-GGUF:Q4_K_M --workers 4 --max-tokens 1024 --tag k2horizon37b_heldout_ta50
+```
+
+**LLM Endpoints:**
+
+| Endpoint URL | Model ID | Recorded Calls |
+|---|---|---:|
+| `http://127.0.0.1:8091/v1` | `IFM/K2-Horizon-3.7B-GGUF:Q4_K_M` | 100 |
+
+**Results:**
+
+| Arm | EX (Strict) | EX (Lenient) | Per-Domain EX | Status (`ok`/`empty`/`err`) | Repaired | LLM Calls | Prompt Tokens | LLM Time | vs. Baseline |
+|---|---:|---:|---|---|---:|---:|---:|---:|---|
+| `baseline` | **54.0%** | 60.0% | terrorist_attack: 54.0% | 35/9/6 | 0 | 50 | 15,684 | 529.3s | — |
+| `full` | **70.0%** | 74.0% | terrorist_attack: 70.0% | 41/4/5 | 13 | 70 | 53,945 | 1477.0s | +16.0 (11/3, p=0.0574) |
+
+**Artifact File Locations:**
+- Records JSONL: [`results/k2horizon37b_heldout_ta50.jsonl`](results/k2horizon37b_heldout_ta50.jsonl)
+- Summary JSON: [`results/k2horizon37b_heldout_ta50_summary.json`](results/k2horizon37b_heldout_ta50_summary.json)
+<!-- RUN:k2horizon37b_heldout_ta50:END -->
