@@ -97,6 +97,27 @@ def test_cross_match():
     assert checks.cross_match_issues("MATCH (p:Player) WITH p MATCH (p)-[:playsFor]->(t) RETURN t.name") == []
 
 
+def test_cross_match_after_single_row():
+    # An aggregate-only WITH leaves one row: re-matching from scratch is not a cross product (DeepSeek V4.1, 2026-12-04)
+    top = ("MATCH (p:Player)-[:playsPosition]->(:Position {name: 'point guard'}) MATCH (p)-[r:receivesAward]->(:Award) "
+           "WITH p, count(DISTINCT r) AS awardCount WITH max(awardCount) AS maxAwards "
+           "MATCH (p:Player)-[:playsPosition]->(:Position {name: 'point guard'}) MATCH (p)-[r:receivesAward]->(:Award) "
+           "WITH p, count(DISTINCT r) AS awardCount, maxAwards WHERE awardCount = maxAwards RETURN p.name")
+    assert checks.cross_match_issues(top) == []
+    assert checks.cross_match_issues("MATCH (t:Team) WITH count(*) * 2 AS n, collect({x: t.name}) AS xs "
+                                     "MATCH (p:Player) RETURN p.name, n") == []
+    assert checks.cross_match_issues("MATCH (t:Team) WITH CASE WHEN max(t.founded) > 1950 THEN 'new' ELSE 'old' END AS k "
+                                     "MATCH (p:Player) RETURN p.name, k") == []
+    assert checks.cross_match_issues("MATCH (t:Team)<-[:playsFor]-(p) WITH t, count(p) AS n ORDER BY n DESC LIMIT 1 "
+                                     "MATCH (c:Coach) RETURN t.name, c.name") == []
+    # Still flagged: grouping keys keep many rows, and LIMIT above 1 is not one row
+    assert checks.cross_match_issues("MATCH (t:Team) WITH t, count(*) AS c MATCH (p:Position) RETURN t.name, p.name")
+    assert checks.cross_match_issues("MATCH (t:Team) WITH t.name AS name, max(t.founded) AS f MATCH (p:Position) RETURN name")
+    assert checks.cross_match_issues("MATCH (t:Team) WITH t LIMIT 5 MATCH (p:Position) RETURN t.name, p.name")
+    # A MATCH after the single row brings many rows back, so a third unconnected MATCH is still a cross product
+    assert checks.cross_match_issues("MATCH (t:Team) WITH count(t) AS n MATCH (p:Player) MATCH (c:Coach) RETURN n, p, c")
+
+
 def test_explain_empty_two_phase(graph_path, ctx):
     from relatelens.runner import Runner
 
@@ -142,6 +163,29 @@ def test_temporal_accessor_warning_is_ignored():
     assert checks.explain_issues(year, "MATCH (n) WHERE n.date.year = 1988 RETURN n") == []
     shoe = {"ok": True, "notifications": [{"gql_status": "01N52", "description": "The property key `shoe` does not exist in this database."}]}
     assert checks.explain_issues(shoe, "MATCH (n) RETURN n.shoe")
+
+
+def test_map_key_access_warning_is_ignored():
+    # Relate's EXPLAIN flags `e.player` / `e.awardCount` as unknown property keys though the query runs (2026-12-04)
+    def warn(*keys):
+        return {"ok": True, "notifications": [
+            {"gql_status": "01N52", "description": f"The property key `{k}` does not exist in this database."} for k in keys]}
+    q = ("MATCH (p:Player)-[:receivesAward]->(a:Award) WITH p, count(a) AS c "
+         "WITH collect({player: p, awardCount: c}) AS rows UNWIND rows AS e RETURN e.player.name, e.awardCount")
+    assert checks.explain_issues(warn("awardCount", "player"), q) == []
+    proj = "MATCH (p:Player) WITH p {.name, `total`: 3} AS m RETURN m.total"
+    assert checks.explain_issues(warn("total"), proj) == []
+    # Keys of property maps in patterns must exist in the graph, so a misspelt one is still reported
+    assert checks.explain_issues(warn("nmae"), "MATCH (p:Player {nmae: 'X'}) RETURN p")
+    assert checks.explain_issues(warn("nmae"), "MATCH (p:Player)-[r:playsFor {nmae: 'X'}]->(t) RETURN p")
+    assert checks.explain_issues(warn("nmae"), "MATCH (p:Player) WHERE p.nmae = 'x' RETURN {name: p.name}")
+    # A key name that only appears inside a string is not a map key
+    assert checks.explain_issues(warn("player"), "MATCH (p:Player) WHERE p.name = '{player: 1}' RETURN p.player")
+    assert checks.map_literal_keys("RETURN {a: 1, b: {c: 2}}") == {"a", "b", "c"}
+    assert checks.map_literal_keys("UNWIND [{a: 1}] AS x RETURN collect({b: x}), size(collect({c: 1}))") == {"a", "b", "c"}
+    assert checks.map_literal_keys("MATCH (p) WHERE COUNT { MATCH (p)-[:R]->(t:Team {name: 'X'}) } > 1 "
+                                   "AND EXISTS { (p)-[{since: 1}]->() } RETURN p") == set()
+    assert checks.map_literal_keys("MATCH ({name: 'a'})<-[:R]-(b) RETURN b") == set()
 
 
 def test_role_direction_and_pinned_count_checks(ctx):

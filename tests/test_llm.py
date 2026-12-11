@@ -75,6 +75,18 @@ def test_openai_key_fallback_only_for_openai(monkeypatch):
     assert L.OpenAICompatLLM(base_url="http://localhost:8080/v1").api_key is None
 
 
+def test_perplexity_key_fallback(monkeypatch):
+    monkeypatch.delenv("RELATELENS_API_KEY", raising=False)
+    monkeypatch.delenv("PERPLEXITY_API_KEY", raising=False)
+    url = "https://api.perplexity.ai/orchestrator/v1"
+    assert L.OpenAICompatLLM(base_url=url).api_key is None
+    monkeypatch.setenv("PERPLEXITY_API_KEY", "pplx-test")
+    assert L.OpenAICompatLLM(base_url=url).api_key == "pplx-test"
+    assert L.OpenAICompatLLM(base_url="https://openrouter.ai/api/v1").api_key != "pplx-test"
+    monkeypatch.setenv("RELATELENS_API_KEY", "explicit")
+    assert L.OpenAICompatLLM(base_url=url).api_key == "explicit"
+
+
 def test_is_local_endpoint():
     assert L.is_local_endpoint("http://localhost:8080/v1")
     assert L.is_local_endpoint("http://127.0.0.1:11434/v1")

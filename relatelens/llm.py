@@ -56,14 +56,15 @@ _HOST_KEY_VARS = {
     "api.openai.com": "OPENAI_API_KEY",
     "generativelanguage.googleapis.com": "GEMINI_API_KEY",
     "openrouter.ai": "OPENROUTER_API_KEY",
+    "api.perplexity.ai": "PERPLEXITY_API_KEY",  # chat/completions lives under /orchestrator/v1
 }
 
 
 class OpenAICompatLLM:
     """Any OpenAI-compatible chat endpoint: a local server (llama.cpp, Ollama, vLLM) or a hosted API (OpenAI, Gemini,
-    OpenRouter, ...). Config falls back to RELATELENS_BASE_URL, RELATELENS_MODEL, RELATELENS_API_KEY, and
-    RELATELENS_REASONING_EFFORT; OPENAI_API_KEY, GEMINI_API_KEY and OPENROUTER_API_KEY are used only when the endpoint
-    host matches."""
+    OpenRouter, Perplexity, ...). Config falls back to RELATELENS_BASE_URL, RELATELENS_MODEL, RELATELENS_API_KEY, and
+    RELATELENS_REASONING_EFFORT; OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY and PERPLEXITY_API_KEY are used
+    only when the endpoint host matches."""
 
     def __init__(self, base_url: str | None = None, model: str | None = None, api_key: str | None = None,
                  thinking: bool = False, temperature: float = 0.0, max_tokens: int = 4096, timeout: float = 1800,

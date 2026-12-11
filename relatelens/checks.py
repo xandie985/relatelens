@@ -181,8 +181,45 @@ def _is_anchored_text(text: str) -> bool:
     return bool(re.search(r"\{[^}]*\bname\s*:|\b[A-Za-z_]\w*\.name\s*=", text))
 
 
+_EXPR_WORDS = {"CASE", "WHEN", "THEN", "ELSE", "END", "AND", "OR", "XOR", "NOT", "NULL", "TRUE", "FALSE", "IS", "IN"}
+
+
+def _drop_agg_calls(expr: str) -> str:
+    """Remove each aggregate call, arguments included: `max(n.x) + 1` -> ` + 1`."""
+    out, i = "", 0
+    for m in _AGG.finditer(expr):
+        if m.start() < i:  # nested inside a call already removed
+            continue
+        depth, j = 1, m.end()
+        while j < len(expr) and depth:
+            depth += {"(": 1, ")": -1}.get(expr[j], 0)
+            j += 1
+        out += expr[i:m.start()]
+        i = j
+    return out + expr[i:]
+
+
+def _aggregate_only(items_text: str) -> bool:
+    """True if every projected item uses aggregates and no grouping key, e.g. `WITH max(c) AS top, count(*) AS n`.
+    Such a WITH leaves exactly one row, so a following unconnected MATCH multiplies nothing."""
+    items = _split_items(items_text)
+    if not items:
+        return False
+    for item in items:
+        expr = re.sub(r"\s+AS\s+[A-Za-z_]\w*\s*$", "", item, flags=re.I)
+        if not _AGG.search(expr):
+            return False
+        rest = _STR.sub(" ", _drop_agg_calls(expr))
+        names = re.findall(r"\b([A-Za-z_]\w*)\b(?!\s*\()", rest)  # identifiers that are not function names
+        if any(n.upper() not in _EXPR_WORDS for n in names):
+            return False
+    return True
+
+
 def cross_match_issues(q: str) -> list[str]:
-    """A MATCH clause sharing no variable with what is in scope: a cross product Relate does not warn about."""
+    """A MATCH clause sharing no variable with what is in scope: a cross product Relate does not warn about.
+    Not raised when the rows in scope have collapsed to one (aggregate-only WITH, or LIMIT 1), as in
+    `WITH max(n) AS top MATCH (p:Player) ...`: pairing every row with a single row is harmless."""
     if re.search(r"\bUNION\b|\bCALL\s*\{", q, re.I):
         return []
     bound: set[str] = set()
@@ -190,6 +227,7 @@ def cross_match_issues(q: str) -> list[str]:
     n_match = 0
     raw = _raw_clauses(q)
     anchored_so_far = True
+    single_row = False
     for idx, (k, orig_text) in enumerate(raw):
         raw_text = _mask_literals(orig_text)
         text = _strip_maps(raw_text)
@@ -199,12 +237,13 @@ def cross_match_issues(q: str) -> list[str]:
             this_anchored = _is_anchored_text(raw_text + " " + where_txt)
             vs = (set(re.findall(r"\(\s*([A-Za-z_]\w*)", text)) | set(re.findall(r"\[\s*([A-Za-z_]\w*)", text))
                   | set(re.findall(r"\b([A-Za-z_]\w*)\s*=\s*\(", text)))
-            if n_match > 1 and not (vs & bound) and not (anchored_so_far and this_anchored):
+            if n_match > 1 and not (vs & bound) and not single_row and not (anchored_so_far and this_anchored):
                 issues.append(f"{k} clause #{n_match} shares no variable with the earlier part of the query, so it pairs "
                               f"every earlier row with every row it finds (a cross product). Reuse an earlier variable "
                               f"to connect the patterns.")
             anchored_so_far = anchored_so_far and this_anchored
             bound |= vs
+            single_row = False
         elif k == "WITH":
             t = re.sub(r"^\s*DISTINCT\b", "", text, flags=re.I).strip()
             if t.startswith("*"):
@@ -212,10 +251,15 @@ def cross_match_issues(q: str) -> list[str]:
             new = set(re.findall(r"\bAS\s+([A-Za-z_]\w*)", t, re.I))
             new |= {i for i in (x.strip() for x in t.split(",")) if re.fullmatch(r"[A-Za-z_]\w*", i)}
             bound = new
+            single_row = _aggregate_only(t)
+        elif k == "LIMIT":
+            if re.fullmatch(r"\s*1\s*", text):
+                single_row = True
         elif k == "UNWIND":
             m = re.search(r"\bAS\s+([A-Za-z_]\w*)", text, re.I)
             if m:
                 bound.add(m.group(1))
+            single_row = False
     return issues
 
 
@@ -281,9 +325,42 @@ def explain_issues(explain_result: dict, cypher: str = "") -> list[str]:
     if not explain_result.get("ok"):
         return [f"EXPLAIN failed: {explain_result.get('error')}"]
     skip_cross = bool(cypher) and anchored_cross_product(cypher)
+    map_keys = map_literal_keys(cypher) if cypher else set()
     return [f"Database warning {n.get('gql_status')}: {n.get('description')}"
             for n in explain_result.get("notifications", []) if (n.get("gql_status") or "") in REPAIR_STATUSES
-            and not (skip_cross and n.get("gql_status") == "03N90") and not _temporal_accessor(n)]
+            and not (skip_cross and n.get("gql_status") == "03N90") and not _temporal_accessor(n)
+            and not _map_key_access(n, map_keys)]
+
+
+# `(p:Player {` or `-[r:playsFor {`: a property map in a pattern. `collect({` is a call, `[{` a list literal.
+_PATTERN_MAP_PREFIX = re.compile(r"(?:(?<!\w)\(|-\s*\[)\s*`?\w*`?\s*(?::\s*[`\w|&!%]+\s*)*$")
+_SUBQUERY_PREFIX = re.compile(r"\b(?:COUNT|EXISTS|COLLECT|CALL)\s*$", re.I)
+
+
+def map_literal_keys(q: str) -> set[str]:
+    """Keys defined in map literals and map projections, e.g. `collect({player: p, n: c})` or `p {.name, total: c}`.
+    Property maps inside node or relationship patterns, `(p:Player {name: 'X'})`, are not counted: their keys must
+    exist in the graph."""
+    masked = _mask_literals(q)
+    keys: set[str] = set()
+    stack: list[tuple[int, bool]] = []  # (start of map body, is a literal map)
+    for i, ch in enumerate(masked):
+        if ch == "{":
+            before = masked[:i]
+            stack.append((i + 1, not (_PATTERN_MAP_PREFIX.search(before) or _SUBQUERY_PREFIX.search(before))))
+        elif ch == "}" and stack:
+            start, literal = stack.pop()
+            if literal:
+                body = _strip_maps(masked[start:i])  # nested maps are handled on their own
+                keys |= set(re.findall(r"(?:^|,)\s*`?([A-Za-z_]\w*)`?\s*:", body))
+    return keys
+
+
+def _map_key_access(n: dict, map_keys: set[str]) -> bool:
+    """Relate's EXPLAIN reports `e.player` on a map value as an unknown property key (01N52) when `player` is a key
+    of a map the query builds itself; the query is valid and runs."""
+    m = re.search(r"property key `(\w+)`", n.get("description") or "")
+    return n.get("gql_status") == "01N52" and bool(m) and m.group(1) in map_keys
 
 
 TEMPORAL_FIELDS = {"year", "quarter", "month", "week", "weekyear", "day", "ordinaldate", "dayofweek", "dayofquarter",
